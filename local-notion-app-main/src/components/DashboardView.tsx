@@ -327,7 +327,7 @@ export function DashboardView({ onNavigate, onCreatePage }: DashboardProps) {
             <CheckCircle2 size={14} />
             <span>
               {todayJournal
-                ? `Đã điểm danh ${MOOD_META[todayJournal.mood].emoji}`
+                ? `Đã điểm danh ${(MOOD_META[todayJournal.mood] ?? MOOD_META.neutral).emoji}`
                 : 'Viết nhật ký'}
             </span>
           </button>
