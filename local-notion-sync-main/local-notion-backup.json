@@ -1,0 +1,79 @@
+{
+  "version": 1,
+  "exportedAt": "2026-11-27T00:38:48.906Z",
+  "pages": [],
+  "events": [
+    {
+      "date": "2026-11-26",
+      "title": "Bài tập XSTK",
+      "tags": [
+        "Học tập",
+        "Deadline"
+      ],
+      "note": "Có thể làm 1 or 2 tuần",
+      "todos": [
+        {
+          "id": "1795709893617-d5oc2",
+          "text": "Tuần 9",
+          "done": false
+        },
+        {
+          "id": "1795709897850-15ivd",
+          "text": "Tuần 10",
+          "done": false
+        }
+      ],
+      "id": 1
+    },
+    {
+      "date": "2026-11-27",
+      "title": "Bài tập XSTK",
+      "tags": [
+        "Học tập",
+        "Deadline"
+      ],
+      "note": "",
+      "todos": [
+        {
+          "id": "1795739889023-ky8ta",
+          "text": "Tuần 9",
+          "done": false
+        },
+        {
+          "id": "1795739893167-b4yd4",
+          "text": "Tuần 10",
+          "done": false
+        }
+      ],
+      "id": 2
+    }
+  ],
+  "journals": [
+    {
+      "date": "2026-11-26",
+      "mood": "tired",
+      "sleepHours": 7,
+      "highlights": "Complete web",
+      "content": "",
+      "updatedAt": 1795710158900,
+      "id": 1
+    }
+  ],
+  "habits": [
+    {
+      "name": "Luyện nghe tiếng anh ( 15 phút)",
+      "category": "Tiếng Anh",
+      "completedDates": [
+        "2026-11-26"
+      ],
+      "createdAt": 1795709993333,
+      "id": 1
+    }
+  ],
+  "goals": [],
+  "quickNotes": [],
+  "courses": [],
+  "achievements": [],
+  "vaultConfig": [],
+  "vaultItems": []
+}
