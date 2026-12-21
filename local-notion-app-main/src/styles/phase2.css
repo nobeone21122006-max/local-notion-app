@@ -1,0 +1,876 @@
+/* ================= GIAI ĐOẠN 2: TASKS, EISENHOWER, TIME BLOCKING, LIFE AREAS ================= */
+
+.nav-icon-badge.icon-tasks {
+  background: #fde2d8;
+  color: #c2410c;
+}
+
+.qc-sidebar-trigger {
+  background: var(--hover);
+  border: 1px solid var(--border-strong);
+  color: var(--accent-coral);
+  border-radius: 7px;
+  padding: 4px 6px;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.qc-sidebar-trigger:hover {
+  background: var(--accent-coral);
+  color: #ffffff;
+  border-color: var(--accent-coral);
+}
+
+/* --- Quick Capture Modal --- */
+.quick-capture-modal {
+  width: 540px;
+  max-width: 94vw;
+}
+
+.qc-tabs {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+
+.qc-tab {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 8px 10px;
+  border-radius: 12px;
+  border: 1px solid var(--border);
+  background: var(--bg);
+  color: var(--text-muted);
+  font-size: 13px;
+  font-weight: 600;
+  font-family: inherit;
+  cursor: pointer;
+}
+
+.qc-tab.active {
+  background: var(--active);
+  border-color: var(--accent);
+  color: var(--text);
+  font-weight: 700;
+}
+
+.qc-form {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.qc-main-input {
+  font-size: 15px;
+  font-weight: 600;
+  padding: 11px 14px;
+}
+
+.qc-grid-2 {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+}
+
+.qc-grid-3 {
+  display: grid;
+  grid-template-columns: 1fr 1fr 1fr;
+  gap: 10px;
+}
+
+.qc-field {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--text-muted);
+}
+
+/* --- Tasks Workspace Header & Scope --- */
+.tasks-header-card {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.tasks-top-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+
+.tasks-page-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+  font-size: 22px;
+  font-weight: 800;
+  margin-bottom: 3px;
+}
+
+.tasks-subtabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.tasks-scope-bar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding-top: 10px;
+  border-top: 1px dashed var(--border);
+}
+
+.tasks-filter-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--text-muted);
+}
+
+.tasks-goal-filter {
+  width: auto;
+  min-width: 190px;
+  margin-left: auto;
+  padding: 6px 10px;
+  font-size: 12.5px;
+}
+
+.wip-warning-banner {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 9px 12px;
+  border-radius: 12px;
+  background: rgba(228, 101, 72, 0.12);
+  border: 1px solid rgba(228, 101, 72, 0.4);
+  color: var(--text);
+  font-size: 12.5px;
+}
+
+/* --- Life Areas --- */
+.area-add-form {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+
+.area-add-form input[type='text']:nth-child(2) {
+  flex: 1;
+  min-width: 200px;
+}
+
+.area-color-dots {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.area-color-dot {
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  border: 2px solid transparent;
+  cursor: pointer;
+}
+
+.area-color-dot.active {
+  border-color: var(--text);
+  transform: scale(1.12);
+}
+
+.area-pills-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px;
+  align-items: center;
+}
+
+.area-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 11px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--bg);
+  color: var(--text);
+  font-size: 12px;
+  font-weight: 600;
+  font-family: inherit;
+  cursor: pointer;
+  transition: all 0.14s ease;
+}
+
+.area-pill:hover {
+  background: var(--hover);
+}
+
+.area-pill.active {
+  background: var(--active);
+  border-width: 1.5px;
+  font-weight: 700;
+}
+
+.area-dot-indicator {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+}
+
+.area-pill-meta {
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
+/* --- Task List --- */
+.task-add-bar {
+  display: grid;
+  grid-template-columns: 2.2fr 105px 125px 135px 76px 125px 135px auto;
+  gap: 7px;
+  margin-bottom: 12px;
+  align-items: center;
+}
+
+.quick-filter-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 14px;
+}
+
+.tasks-list-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.task-row-card {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 11px 14px;
+  border-radius: 14px;
+  border: 1px solid var(--border);
+  background: var(--bg);
+  transition: border-color 0.14s ease;
+}
+
+.task-row-card:hover {
+  border-color: var(--border-strong);
+}
+
+.task-row-card.is-done {
+  opacity: 0.65;
+}
+
+.task-row-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.task-row-title-line {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  font-size: 14px;
+}
+
+.task-priority-badge {
+  font-size: 10px;
+  font-weight: 800;
+  padding: 2px 7px;
+  border-radius: 999px;
+  letter-spacing: 0.3px;
+}
+
+.task-quad-badge {
+  font-size: 10.5px;
+  font-weight: 600;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: var(--hover);
+  color: var(--text-muted);
+}
+
+.task-row-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  font-size: 11.5px;
+  color: var(--text-muted);
+}
+
+.task-row-meta span {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.task-area-tag {
+  padding: 1px 7px;
+  border-radius: 999px;
+  border: 1px solid var(--border-strong);
+  background: var(--surface);
+  color: var(--text);
+}
+
+.task-goal-tag {
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.task-pomo-pill {
+  font-weight: 700;
+  color: var(--accent-coral);
+}
+
+.task-row-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.task-mini-select {
+  padding: 4px 7px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text);
+  font-size: 11.5px;
+  font-family: inherit;
+  outline: none;
+}
+
+/* --- Ma trận Eisenhower (4 ô kéo thả) --- */
+.eisenhower-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+}
+
+.eisenhower-quad {
+  background: var(--surface);
+  border: 1.5px solid var(--border);
+  border-radius: 20px;
+  padding: 16px;
+  box-shadow: var(--shadow-card);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-height: 290px;
+  transition: border-color 0.14s ease, background 0.14s ease;
+}
+
+.eisenhower-quad.drag-over {
+  border-color: var(--accent-coral);
+  background: var(--hover);
+}
+
+.eisenhower-quad-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 8px;
+  padding-bottom: 8px;
+  border-bottom: 1px dashed var(--border);
+}
+
+.eisenhower-quad-header h3 {
+  font-size: 15px;
+  font-weight: 800;
+}
+
+.eisenhower-count {
+  min-width: 26px;
+  height: 26px;
+  border-radius: 999px;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 12px;
+  font-weight: 800;
+}
+
+.eisenhower-list {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.eisenhower-empty {
+  padding: 18px 10px;
+  text-align: center;
+  font-size: 12px;
+  color: var(--text-muted);
+  border: 1px dashed var(--border);
+  border-radius: 12px;
+}
+
+.eisenhower-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  border-radius: 12px;
+  border: 1px solid var(--border);
+  background: var(--bg);
+  cursor: grab;
+}
+
+.eisenhower-item:active {
+  cursor: grabbing;
+}
+
+.eisenhower-item-body {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.eisenhower-item-title {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.eisenhower-item-sub {
+  display: flex;
+  gap: 8px;
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
+.eisenhower-add-row {
+  display: flex;
+  gap: 6px;
+  padding-top: 8px;
+  border-top: 1px dashed var(--border);
+}
+
+/* --- Time Blocking --- */
+.timeblock-layout {
+  display: grid;
+  grid-template-columns: 300px 1fr;
+  gap: 16px;
+  align-items: start;
+}
+
+.timeblock-sidebar {
+  position: sticky;
+  top: 10px;
+  max-height: calc(100vh - 150px);
+  overflow-y: auto;
+}
+
+.timeblock-pool {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.tb-draggable-card {
+  padding: 9px 11px;
+  border-radius: 12px;
+  border: 1px solid var(--border);
+  background: var(--bg);
+  cursor: grab;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 13px;
+}
+
+.tb-draggable-card:hover {
+  border-color: var(--border-strong);
+}
+
+.tb-draggable-card.habit.done {
+  opacity: 0.6;
+}
+
+.tb-card-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.tb-date-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-bottom: 14px;
+}
+
+.tb-date-header h3 {
+  font-size: 17px;
+  font-weight: 800;
+  text-transform: capitalize;
+}
+
+.tb-hours-list {
+  display: flex;
+  flex-direction: column;
+  border-top: 1px solid var(--border);
+}
+
+.tb-hour-row {
+  display: grid;
+  grid-template-columns: 62px 1fr;
+  min-height: 52px;
+  border-bottom: 1px solid var(--border);
+  transition: background 0.12s ease;
+}
+
+.tb-hour-row.drag-over {
+  background: rgba(228, 101, 72, 0.12);
+}
+
+.tb-hour-label {
+  font-size: 11.5px;
+  font-weight: 700;
+  color: var(--text-muted);
+  padding: 8px 8px 0 0;
+  text-align: right;
+  border-right: 1px solid var(--border);
+  font-variant-numeric: tabular-nums;
+}
+
+.tb-hour-slot {
+  padding: 5px 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.tb-scheduled-block {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 11px;
+  border-radius: 12px;
+  border: 1px solid var(--border);
+  border-left: 4px solid var(--accent-coral);
+  background: var(--bg);
+  cursor: grab;
+}
+
+.tb-scheduled-block.is-done {
+  opacity: 0.65;
+}
+
+.tb-block-left {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-width: 0;
+}
+
+.tb-block-sub {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
+.tb-block-actions {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex-shrink: 0;
+}
+
+/* --- Planner Extensions (Habit Build/Quit + Goal Links) --- */
+.habit-add-extended {
+  display: grid;
+  grid-template-columns: 2fr 155px 120px 135px 150px auto;
+  gap: 7px;
+  margin-bottom: 14px;
+}
+
+.habit-links-sub {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 3px;
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
+.quit-habits-section {
+  margin-top: 18px;
+  padding-top: 14px;
+  border-top: 1px dashed var(--border);
+}
+
+.quit-habits-title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 14px;
+  font-weight: 800;
+  margin-bottom: 10px;
+}
+
+.quit-habits-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+  gap: 10px;
+}
+
+.quit-habit-card {
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-left: 4px solid #10b981;
+  border-radius: 14px;
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.quit-habit-top {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 8px;
+}
+
+.quit-habit-bottom {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+}
+
+.quit-days-badge {
+  font-size: 12px;
+  font-weight: 800;
+  color: #047857;
+  background: rgba(16, 185, 129, 0.14);
+  padding: 4px 10px;
+  border-radius: 999px;
+}
+
+.goal-form-grid-ext {
+  display: grid;
+  grid-template-columns: 2fr 130px 145px 145px;
+  gap: 8px;
+}
+
+.goal-linked-strip {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  padding: 7px 10px;
+  border-radius: 10px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  font-size: 11.5px;
+  font-weight: 700;
+  color: var(--text-muted);
+}
+
+.goal-linked-strip span {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+/* --- Calendar Month/Week/Day Extensions --- */
+.cal-mode-switch {
+  display: inline-flex;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  padding: 2px;
+}
+
+.cal-mode-btn {
+  padding: 5px 12px;
+  border-radius: 999px;
+  border: none;
+  background: transparent;
+  color: var(--text-muted);
+  font-size: 12px;
+  font-weight: 700;
+  font-family: inherit;
+  cursor: pointer;
+}
+
+.cal-mode-btn.active {
+  background: var(--accent);
+  color: #ffffff;
+}
+
+.cal-countdown-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 11px;
+  font-weight: 700;
+  padding: 2px 7px;
+  border-radius: 7px;
+  background: rgba(228, 101, 72, 0.16);
+  color: #c2410c;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cal-task-mini {
+  font-size: 11px;
+  padding: 2px 6px;
+  border-radius: 6px;
+  background: rgba(59, 130, 246, 0.12);
+  color: var(--text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.cal-task-mini.done {
+  text-decoration: line-through;
+  opacity: 0.55;
+}
+
+.cal-week-wrap {
+  overflow-x: auto;
+  border: 1px solid var(--border);
+  border-radius: 14px;
+}
+
+.cal-week-grid {
+  display: grid;
+  grid-template-columns: 62px repeat(7, minmax(120px, 1fr));
+}
+
+.cal-week-corner,
+.cal-week-day-head {
+  padding: 9px 6px;
+  text-align: center;
+  background: var(--bg);
+  border-right: 1px solid var(--border);
+  border-bottom: 1px solid var(--border);
+  font-size: 12px;
+}
+
+.cal-week-day-head {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  cursor: pointer;
+}
+
+.cal-week-day-head.is-today {
+  background: rgba(228, 101, 72, 0.14);
+  color: var(--accent-coral);
+}
+
+.cal-week-time-cell {
+  padding: 6px;
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--text-muted);
+  text-align: right;
+  background: var(--bg);
+  border-right: 1px solid var(--border);
+  border-bottom: 1px solid var(--border);
+}
+
+.cal-week-cell {
+  min-height: 44px;
+  padding: 4px;
+  border-right: 1px solid var(--border);
+  border-bottom: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.cal-week-cell.allday {
+  min-height: 54px;
+  background: rgba(124, 113, 98, 0.05);
+}
+
+.cal-week-cell.drag-over {
+  background: rgba(228, 101, 72, 0.14);
+}
+
+.cal-week-task-block {
+  padding: 4px 6px;
+  border-radius: 7px;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-left: 3px solid var(--accent-coral);
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: grab;
+  display: flex;
+  justify-content: space-between;
+  gap: 4px;
+}
+
+.cal-week-task-block.done {
+  text-decoration: line-through;
+  opacity: 0.55;
+}
+
+.cal-day-view {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.cal-day-summary-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+@media (max-width: 1100px) {
+  .task-add-bar,
+  .habit-add-extended,
+  .goal-form-grid-ext {
+    grid-template-columns: 1fr 1fr;
+  }
+  .timeblock-layout,
+  .eisenhower-grid {
+    grid-template-columns: 1fr;
+  }
+  .timeblock-sidebar {
+    position: static;
+    max-height: none;
+  }
+}

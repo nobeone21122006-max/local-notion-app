@@ -1,5 +1,18 @@
 import Dexie, { type EntityTable } from 'dexie';
 
+export type EntityType = 'doc' | 'course' | 'project' | 'book' | 'note';
+
+export const ENTITY_TYPE_META: Record<
+  EntityType,
+  { label: string; icon: string; color: string }
+> = {
+  doc: { label: 'Tài liệu', icon: '📄', color: '#2563eb' },
+  course: { label: 'Môn học', icon: '🎓', color: '#7c3aed' },
+  project: { label: 'Dự án', icon: '🚀', color: '#e46548' },
+  book: { label: 'Sách / Khóa học', icon: '📚', color: '#059669' },
+  note: { label: 'Ghi chú / Ý tưởng', icon: '💡', color: '#d97706' },
+};
+
 export interface Page {
   id?: number;
   title: string;
@@ -11,6 +24,19 @@ export interface Page {
   googleDocId?: string;
   googleDocUrl?: string;
   googleDocSyncedAt?: number;
+  // Giai đoạn 4: PKM Object Types + Life Area + Summary hỗ trợ [[backlinks]]
+  entityType?: EntityType;
+  areaId?: number | null;
+  summary?: string;
+}
+
+export interface WhiteboardMeta {
+  id?: number;
+  title: string;
+  areaId?: number | null;
+  driveFileId?: string;
+  elementCount?: number;
+  updatedAt: number;
 }
 
 export interface TodoItem {
@@ -30,6 +56,13 @@ export interface CalendarEvent {
 
 export type MoodType = 'focused' | 'great' | 'neutral' | 'tired';
 
+export interface JournalInboxItem {
+  id: string;
+  text: string;
+  done?: boolean;
+  promotedToTask?: boolean;
+}
+
 export interface JournalEntry {
   id?: number;
   date: string;
@@ -38,7 +71,16 @@ export interface JournalEntry {
   highlights: string;
   content: string;
   updatedAt: number;
+  // Giai đoạn 3: Năng lượng, Căng thẳng, Hộp thư Inbox & Khóa riêng tư E2EE
+  energy?: number; // 1 -> 5
+  stress?: number; // 1 -> 5
+  inboxItems?: JournalInboxItem[];
+  isLocked?: boolean;
+  encryptedIv?: string;
+  encryptedBody?: string;
 }
+
+export type HabitType = 'build' | 'quit';
 
 export interface Habit {
   id?: number;
@@ -46,6 +88,11 @@ export interface Habit {
   category: string;
   completedDates: string[];
   createdAt: number;
+  // Giai đoạn 2: mở rộng Build/Quit & nối trục Life Areas / Goals
+  type?: HabitType;
+  quitStartDate?: string; // YYYY-MM-DD (dành cho thói quen xấu cần bỏ)
+  areaId?: number | null;
+  goalId?: number | null;
 }
 
 export interface GoalMilestone {
@@ -63,6 +110,9 @@ export interface Goal {
   unit: string;
   milestones: GoalMilestone[];
   updatedAt: number;
+  // Giai đoạn 2
+  areaId?: number | null;
+  deadline?: string; // YYYY-MM-DD
 }
 
 export interface QuickNote {
@@ -74,19 +124,18 @@ export interface QuickNote {
 // --- HỒ SƠ CÁ NHÂN: MÔN HỌC, THÀNH TÍCH, KÉT SẮT ---
 export interface Course {
   id?: number;
-  semester: string; // vd: HK1 2026-2027
+  semester: string;
   name: string;
   credits: number;
-  score10: number | null; // null nếu đang học chưa có điểm tổng kết
+  score10: number | null;
   status: 'studying' | 'completed';
-  // Các đầu điểm thành phần phục vụ chế độ giả lập điểm cuối kỳ
-  regularScore?: number; // Điểm thường xuyên
-  regularWeight?: number; // % trọng số (mặc định 10)
-  projectScore?: number; // Điểm bài tập lớn
-  projectWeight?: number; // % trọng số (mặc định 20)
-  midtermScore?: number; // Điểm giữa kỳ
-  midtermWeight?: number; // % trọng số (mặc định 20)
-  targetGpa?: number; // GPA mục tiêu môn đó (vd: 3.7, 4.0)
+  regularScore?: number;
+  regularWeight?: number;
+  projectScore?: number;
+  projectWeight?: number;
+  midtermScore?: number;
+  midtermWeight?: number;
+  targetGpa?: number;
 }
 
 export type AchievementType = 'award' | 'activity' | 'project';
@@ -116,6 +165,81 @@ export interface EncryptedVaultItem {
   updatedAt: number;
 }
 
+// --- GIAI ĐOẠN 1: COUNTDOWN & FOCUS SESSIONS ---
+export interface CountdownItem {
+  id?: number;
+  title: string;
+  targetDate: string; // YYYY-MM-DD
+  category?: string;
+  color?: 'coral' | 'blue' | 'purple' | 'mint' | 'amber';
+  updatedAt: number;
+}
+
+export type FocusMode = 'pomodoro' | 'animedoro' | 'deep' | 'stopwatch';
+
+export interface FocusSession {
+  id?: number;
+  taskTitle: string;
+  mode: FocusMode;
+  startedAt: number;
+  durationSec: number;
+  completed: boolean;
+  // Giai đoạn 2: gắn nguồn việc / mảng / mục tiêu
+  taskId?: number | null;
+  areaId?: number | null;
+  goalId?: number | null;
+}
+
+// --- GIAI ĐOẠN 2: LIFE AREAS & TASKS (EISENHOWER + MUST/SHOULD/WANT + TIME BLOCKING) ---
+export interface LifeArea {
+  id?: number;
+  name: string;
+  color: string;
+  icon: string;
+  createdAt: number;
+}
+
+export type TaskPriority = 'must' | 'should' | 'want';
+export type EisenhowerQuad = 'q1' | 'q2' | 'q3' | 'q4';
+export type TaskStatus = 'todo' | 'doing' | 'done';
+
+export interface TaskItem {
+  id?: number;
+  title: string;
+  date?: string; // YYYY-MM-DD (bỏ trống = chưa lên lịch / backlog)
+  startTime?: string; // HH:mm (dùng cho Time Blocking, vd: "09:00")
+  durationMin?: number; // Thời lượng dự kiến tính bằng phút (mặc định 30)
+  priority: TaskPriority;
+  eisenhower: EisenhowerQuad;
+  status: TaskStatus;
+  areaId?: number | null;
+  goalId?: number | null;
+  estimatedPomos?: number;
+  completedPomos?: number;
+  note?: string;
+  // Giai đoạn 3: Liên kết GitHub Issues
+  githubIssueId?: string; // vd: owner/repo#12
+  githubUrl?: string;
+  updatedAt: number;
+}
+
+// --- GIAI ĐOẠN 3: PERSONAL CRM (QUAN HỆ & NHẮC GIỮ LIÊN LẠC) ---
+export interface PersonContact {
+  id?: number;
+  name: string;
+  relation: string; // Gia đình, Bạn đại học, CLB, Mentor, Công việc, Khác
+  birthday?: string; // YYYY-MM-DD
+  contactInfo?: string; // SĐT, Zalo, Email, Facebook...
+  lastContactAt?: string; // YYYY-MM-DD
+  remindEveryDays?: number; // 0 = không nhắc
+  talkingPoints?: string; // Chuyện muốn hỏi lần gặp tới
+  privateNotes?: string; // Ghi chú riêng (xóa trắng khi bật khóa E2EE)
+  isNoteLocked?: boolean;
+  encryptedIv?: string;
+  encryptedNotes?: string;
+  updatedAt: number;
+}
+
 export const MOOD_META: Record<MoodType, { emoji: string; label: string }> = {
   focused: { emoji: '🔥', label: 'Tập trung' },
   great: { emoji: '😄', label: 'Tốt' },
@@ -123,8 +247,69 @@ export const MOOD_META: Record<MoodType, { emoji: string; label: string }> = {
   tired: { emoji: '😴', label: 'Mệt mỏi' },
 };
 
+export const PRIORITY_META: Record<
+  TaskPriority,
+  { label: string; short: string; color: string; bg: string }
+> = {
+  must: {
+    label: 'Phải làm (Must)',
+    short: 'MUST',
+    color: '#c2410c',
+    bg: 'rgba(228, 101, 72, 0.16)',
+  },
+  should: {
+    label: 'Nên làm (Should)',
+    short: 'SHOULD',
+    color: '#1d4ed8',
+    bg: 'rgba(59, 130, 246, 0.14)',
+  },
+  want: {
+    label: 'Muốn làm (Want)',
+    short: 'WANT',
+    color: '#047857',
+    bg: 'rgba(16, 185, 129, 0.14)',
+  },
+};
+
+export const EISENHOWER_META: Record<
+  EisenhowerQuad,
+  { title: string; subtitle: string; badge: string; accent: string }
+> = {
+  q1: {
+    title: 'Khẩn cấp & Quan trọng',
+    subtitle: 'Làm ngay hôm nay',
+    badge: 'Q1 · Làm ngay',
+    accent: '#dc2626',
+  },
+  q2: {
+    title: 'Quan trọng, không khẩn cấp',
+    subtitle: 'Lên lịch tập trung sâu',
+    badge: 'Q2 · Lên lịch',
+    accent: '#2563eb',
+  },
+  q3: {
+    title: 'Khẩn cấp, ít quan trọng',
+    subtitle: 'Xử lý nhanh / tối giản',
+    badge: 'Q3 · Xử lý nhanh',
+    accent: '#d97706',
+  },
+  q4: {
+    title: 'Không khẩn cấp, ít quan trọng',
+    subtitle: 'Cân nhắc để sau hoặc bỏ',
+    badge: 'Q4 · Để sau',
+    accent: '#64748b',
+  },
+};
+
 export function getTodayKey(): string {
   const d = new Date();
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${y}-${m}-${day}`;
+}
+
+export function formatDateToKey(d: Date): string {
   const y = d.getFullYear();
   const m = String(d.getMonth() + 1).padStart(2, '0');
   const day = String(d.getDate()).padStart(2, '0');
@@ -142,6 +327,12 @@ const db = new Dexie('LocalNotionDB') as Dexie & {
   achievements: EntityTable<Achievement, 'id'>;
   vaultConfig: EntityTable<VaultConfig, 'id'>;
   vaultItems: EntityTable<EncryptedVaultItem, 'id'>;
+  countdowns: EntityTable<CountdownItem, 'id'>;
+  focusSessions: EntityTable<FocusSession, 'id'>;
+  lifeAreas: EntityTable<LifeArea, 'id'>;
+  tasks: EntityTable<TaskItem, 'id'>;
+  people: EntityTable<PersonContact, 'id'>;
+  whiteboards: EntityTable<WhiteboardMeta, 'id'>;
 };
 
 db.version(1).stores({
@@ -219,18 +410,164 @@ db.version(7).stores({
   vaultItems: '++id, updatedAt',
 });
 
+db.version(8)
+  .stores({
+    pages: '++id, title, parentId, isPinned, *tags, updatedAt',
+    events: '++id, date, title, *tags',
+    journals: '++id, &date, mood, updatedAt',
+    habits: '++id, name, category',
+    goals: '++id, title, category, updatedAt',
+    quickNotes: '++id, createdAt',
+    courses: '++id, semester, name, status',
+    achievements: '++id, type, title, createdAt',
+    vaultConfig: 'id',
+    vaultItems: '++id, updatedAt',
+    countdowns: '++id, targetDate, updatedAt',
+    focusSessions: '++id, startedAt, mode, completed',
+  })
+  .upgrade(async (tx) => {
+    const validMoods = new Set(['focused', 'great', 'neutral', 'tired']);
+    await tx
+      .table('journals')
+      .toCollection()
+      .modify((j) => {
+        if (!validMoods.has(j.mood)) j.mood = 'neutral';
+      });
+    await tx
+      .table('habits')
+      .toCollection()
+      .modify((h) => {
+        if (!Array.isArray(h.completedDates)) h.completedDates = [];
+      });
+  });
+
+db.version(9)
+  .stores({
+    pages: '++id, title, parentId, isPinned, *tags, updatedAt',
+    events: '++id, date, title, *tags',
+    journals: '++id, &date, mood, updatedAt',
+    habits: '++id, name, category, type, areaId, goalId',
+    goals: '++id, title, category, areaId, updatedAt',
+    quickNotes: '++id, createdAt',
+    courses: '++id, semester, name, status',
+    achievements: '++id, type, title, createdAt',
+    vaultConfig: 'id',
+    vaultItems: '++id, updatedAt',
+    countdowns: '++id, targetDate, updatedAt',
+    focusSessions: '++id, startedAt, mode, completed, taskId, areaId, goalId',
+    lifeAreas: '++id, name, createdAt',
+    tasks: '++id, date, status, priority, eisenhower, areaId, goalId, updatedAt',
+  })
+  .upgrade(async (tx) => {
+    await tx
+      .table('habits')
+      .toCollection()
+      .modify((h) => {
+        if (!h.type) h.type = 'build';
+        if (!Array.isArray(h.completedDates)) h.completedDates = [];
+      });
+  });
+
+db.version(10)
+  .stores({
+    pages: '++id, title, parentId, isPinned, *tags, updatedAt',
+    events: '++id, date, title, *tags',
+    journals: '++id, &date, mood, updatedAt',
+    habits: '++id, name, category, type, areaId, goalId',
+    goals: '++id, title, category, areaId, updatedAt',
+    quickNotes: '++id, createdAt',
+    courses: '++id, semester, name, status',
+    achievements: '++id, type, title, createdAt',
+    vaultConfig: 'id',
+    vaultItems: '++id, updatedAt',
+    countdowns: '++id, targetDate, updatedAt',
+    focusSessions: '++id, startedAt, mode, completed, taskId, areaId, goalId',
+    lifeAreas: '++id, name, createdAt',
+    tasks: '++id, date, status, priority, eisenhower, areaId, goalId, githubIssueId, updatedAt',
+    people: '++id, name, relation, birthday, lastContactAt, updatedAt',
+  })
+  .upgrade(async (tx) => {
+    const validMoods = new Set(['focused', 'great', 'neutral', 'tired']);
+    await tx
+      .table('journals')
+      .toCollection()
+      .modify((j) => {
+        if (!validMoods.has(j.mood)) j.mood = 'great';
+        if (!Array.isArray(j.inboxItems)) j.inboxItems = [];
+      });
+  });
+
+db.version(11)
+  .stores({
+    pages: '++id, title, parentId, isPinned, *tags, entityType, areaId, updatedAt',
+    events: '++id, date, title, *tags',
+    journals: '++id, &date, mood, updatedAt',
+    habits: '++id, name, category, type, areaId, goalId',
+    goals: '++id, title, category, areaId, updatedAt',
+    quickNotes: '++id, createdAt',
+    courses: '++id, semester, name, status',
+    achievements: '++id, type, title, createdAt',
+    vaultConfig: 'id',
+    vaultItems: '++id, updatedAt',
+    countdowns: '++id, targetDate, updatedAt',
+    focusSessions: '++id, startedAt, mode, completed, taskId, areaId, goalId',
+    lifeAreas: '++id, name, createdAt',
+    tasks: '++id, date, status, priority, eisenhower, areaId, goalId, githubIssueId, updatedAt',
+    people: '++id, name, relation, birthday, lastContactAt, updatedAt',
+    whiteboards: '++id, title, areaId, updatedAt',
+  })
+  .upgrade(async (tx) => {
+    await tx
+      .table('pages')
+      .toCollection()
+      .modify((p) => {
+        if (!p.entityType) p.entityType = 'doc';
+      });
+  });
+
+const DEFAULT_LIFE_AREAS: Array<Omit<LifeArea, 'id' | 'createdAt'>> = [
+  { name: 'Đại học & GPA', color: '#3b82f6', icon: '🎓' },
+  { name: 'Code & Kỹ năng', color: '#8b5cf6', icon: '💻' },
+  { name: 'Sức khỏe', color: '#10b981', icon: '💪' },
+  { name: 'Cá nhân & Tiếng Anh', color: '#e46548', icon: '🌱' },
+];
+
+let areasSeedPromise: Promise<void> | null = null;
+
+export function ensureDefaultLifeAreas(): Promise<void> {
+  if (!areasSeedPromise) {
+    areasSeedPromise = (async () => {
+      const count = await db.lifeAreas.count();
+      if (count === 0) {
+        const now = Date.now();
+        await db.lifeAreas.bulkAdd(
+          DEFAULT_LIFE_AREAS.map((a, idx) => ({
+            ...a,
+            createdAt: now + idx,
+          }))
+        );
+      }
+    })();
+  }
+  return areasSeedPromise;
+}
+
 export { db };
 
 export function extractTextFromBlocks(blocks: any[]): string {
   if (!Array.isArray(blocks)) return '';
   let text = '';
   for (const block of blocks) {
+    if (!block || typeof block !== 'object') continue;
     if (Array.isArray(block.content)) {
       for (const item of block.content) {
         if (typeof item?.text === 'string') {
           text += item.text + ' ';
         }
       }
+    }
+    if (block.props?.title) {
+      text += block.props.title + ' ';
     }
     if (block.props?.formula) {
       text += block.props.formula + ' ';
@@ -267,6 +604,12 @@ async function buildFullBackupPayload() {
     achievements,
     vaultConfig,
     vaultItems,
+    countdowns,
+    focusSessions,
+    lifeAreas,
+    tasks,
+    people,
+    whiteboards,
   ] = await Promise.all([
     db.pages.toArray(),
     db.events.toArray(),
@@ -278,6 +621,12 @@ async function buildFullBackupPayload() {
     db.achievements.toArray(),
     db.vaultConfig.toArray(),
     db.vaultItems.toArray(),
+    db.countdowns.toArray(),
+    db.focusSessions.toArray(),
+    db.lifeAreas.toArray(),
+    db.tasks.toArray(),
+    db.people.toArray(),
+    db.whiteboards.toArray(),
   ]);
   return {
     pages,
@@ -290,6 +639,12 @@ async function buildFullBackupPayload() {
     achievements,
     vaultConfig,
     vaultItems,
+    countdowns,
+    focusSessions,
+    lifeAreas,
+    tasks,
+    people,
+    whiteboards,
   };
 }
 
@@ -340,10 +695,10 @@ export async function syncToLocalFolder(): Promise<string> {
         `- **Giấc ngủ:** ${j.sleepHours} giờ`,
         '',
         '## Điểm sáng trong ngày',
-        j.highlights || '_(Chưa ghi)_',
+        j.isLocked ? '_(Nội dung đã khóa mã hóa E2EE)_' : j.highlights || '_(Chưa ghi)_',
         '',
         '## Nhật ký tự do',
-        j.content || '_(Chưa ghi)_',
+        j.isLocked ? '_(Nội dung đã khóa mã hóa E2EE)_' : j.content || '_(Chưa ghi)_',
         '',
       ].join('\n');
       await mdWritable.write(mdText);
@@ -369,6 +724,12 @@ export async function importDatabase(file: File) {
   const achievements: Achievement[] = Array.isArray(parsed?.achievements) ? parsed.achievements : [];
   const vaultConfig: VaultConfig[] = Array.isArray(parsed?.vaultConfig) ? parsed.vaultConfig : [];
   const vaultItems: EncryptedVaultItem[] = Array.isArray(parsed?.vaultItems) ? parsed.vaultItems : [];
+  const countdowns: CountdownItem[] = Array.isArray(parsed?.countdowns) ? parsed.countdowns : [];
+  const focusSessions: FocusSession[] = Array.isArray(parsed?.focusSessions) ? parsed.focusSessions : [];
+  const lifeAreas: LifeArea[] = Array.isArray(parsed?.lifeAreas) ? parsed.lifeAreas : [];
+  const tasks: TaskItem[] = Array.isArray(parsed?.tasks) ? parsed.tasks : [];
+  const people: PersonContact[] = Array.isArray(parsed?.people) ? parsed.people : [];
+  const whiteboards: WhiteboardMeta[] = Array.isArray(parsed?.whiteboards) ? parsed.whiteboards : [];
 
   await db.transaction(
     'rw',
@@ -383,6 +744,12 @@ export async function importDatabase(file: File) {
       db.achievements,
       db.vaultConfig,
       db.vaultItems,
+      db.countdowns,
+      db.focusSessions,
+      db.lifeAreas,
+      db.tasks,
+      db.people,
+      db.whiteboards,
     ],
     async () => {
       for (const page of pages) {
@@ -393,6 +760,9 @@ export async function importDatabase(file: File) {
           parentId: rest.parentId ?? null,
           isPinned: Boolean(rest.isPinned),
           tags: Array.isArray(rest.tags) ? rest.tags : [],
+          entityType: rest.entityType || 'doc',
+          areaId: rest.areaId ?? null,
+          summary: rest.summary || '',
           updatedAt: rest.updatedAt || Date.now(),
         });
       }
@@ -415,10 +785,16 @@ export async function importDatabase(file: File) {
           if (!exists) {
             await db.journals.add({
               date: rest.date,
-              mood: rest.mood || 'neutral',
+              mood: MOOD_META[rest.mood] ? rest.mood : 'neutral',
               sleepHours: rest.sleepHours ?? 7,
               highlights: rest.highlights || '',
               content: rest.content || '',
+              energy: rest.energy,
+              stress: rest.stress,
+              inboxItems: Array.isArray(rest.inboxItems) ? rest.inboxItems : [],
+              isLocked: Boolean(rest.isLocked),
+              encryptedIv: rest.encryptedIv,
+              encryptedBody: rest.encryptedBody,
               updatedAt: rest.updatedAt || Date.now(),
             });
           }
@@ -432,6 +808,10 @@ export async function importDatabase(file: File) {
             category: rest.category || 'Chung',
             completedDates: Array.isArray(rest.completedDates) ? rest.completedDates : [],
             createdAt: rest.createdAt || Date.now(),
+            type: rest.type === 'quit' ? 'quit' : 'build',
+            quitStartDate: rest.quitStartDate,
+            areaId: rest.areaId ?? null,
+            goalId: rest.goalId ?? null,
           });
         }
       }
@@ -446,6 +826,8 @@ export async function importDatabase(file: File) {
             unit: rest.unit || '',
             milestones: Array.isArray(rest.milestones) ? rest.milestones : [],
             updatedAt: rest.updatedAt || Date.now(),
+            areaId: rest.areaId ?? null,
+            deadline: rest.deadline,
           });
         }
       }
@@ -474,6 +856,97 @@ export async function importDatabase(file: File) {
             const { id, ...rest } = vi;
             await db.vaultItems.add(rest);
           }
+        }
+      }
+      for (const cd of countdowns) {
+        const { id, ...rest } = cd;
+        if (rest.title && rest.targetDate) {
+          await db.countdowns.add({
+            title: rest.title,
+            targetDate: rest.targetDate,
+            category: rest.category || 'Deadline',
+            color: rest.color || 'coral',
+            updatedAt: rest.updatedAt || Date.now(),
+          });
+        }
+      }
+      for (const fs of focusSessions) {
+        const { id, ...rest } = fs;
+        if (rest.startedAt && rest.durationSec > 0) {
+          await db.focusSessions.add({
+            taskTitle: rest.taskTitle || 'Phiên tập trung',
+            mode: rest.mode || 'pomodoro',
+            startedAt: rest.startedAt,
+            durationSec: rest.durationSec,
+            completed: Boolean(rest.completed),
+            taskId: rest.taskId ?? null,
+            areaId: rest.areaId ?? null,
+            goalId: rest.goalId ?? null,
+          });
+        }
+      }
+      for (const area of lifeAreas) {
+        const { id, ...rest } = area;
+        if (rest.name) {
+          await db.lifeAreas.add({
+            name: rest.name,
+            color: rest.color || '#635336',
+            icon: rest.icon || '📌',
+            createdAt: rest.createdAt || Date.now(),
+          });
+        }
+      }
+      for (const t of tasks) {
+        const { id, ...rest } = t;
+        if (rest.title) {
+          await db.tasks.add({
+            title: rest.title,
+            date: rest.date,
+            startTime: rest.startTime,
+            durationMin: rest.durationMin ?? 30,
+            priority: rest.priority || 'should',
+            eisenhower: rest.eisenhower || 'q2',
+            status: rest.status || 'todo',
+            areaId: rest.areaId ?? null,
+            goalId: rest.goalId ?? null,
+            estimatedPomos: rest.estimatedPomos ?? 1,
+            completedPomos: rest.completedPomos ?? 0,
+            note: rest.note || '',
+            githubIssueId: rest.githubIssueId,
+            githubUrl: rest.githubUrl,
+            updatedAt: rest.updatedAt || Date.now(),
+          });
+        }
+      }
+      for (const p of people) {
+        const { id, ...rest } = p;
+        if (rest.name) {
+          await db.people.add({
+            name: rest.name,
+            relation: rest.relation || 'Bạn bè',
+            birthday: rest.birthday,
+            contactInfo: rest.contactInfo || '',
+            lastContactAt: rest.lastContactAt,
+            remindEveryDays: rest.remindEveryDays ?? 30,
+            talkingPoints: rest.talkingPoints || '',
+            privateNotes: rest.privateNotes || '',
+            isNoteLocked: Boolean(rest.isNoteLocked),
+            encryptedIv: rest.encryptedIv,
+            encryptedNotes: rest.encryptedNotes,
+            updatedAt: rest.updatedAt || Date.now(),
+          });
+        }
+      }
+      for (const wb of whiteboards) {
+        const { id, ...rest } = wb;
+        if (rest.title) {
+          await db.whiteboards.add({
+            title: rest.title,
+            areaId: rest.areaId ?? null,
+            driveFileId: rest.driveFileId,
+            elementCount: rest.elementCount ?? 0,
+            updatedAt: rest.updatedAt || Date.now(),
+          });
         }
       }
     }

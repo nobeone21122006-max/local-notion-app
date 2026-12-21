@@ -1,5 +1,4 @@
-
-import { useState, useMemo } from 'react';
+import React, { useState, useMemo } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import {
   ChevronLeft,
@@ -11,8 +10,22 @@ import {
   Trash2,
   AlignLeft,
   CheckSquare,
+  Hourglass,
+  Play,
+  Check,
 } from 'lucide-react';
-import { db,MOOD_META, type CalendarEvent, type TodoItem } from '../db';
+import {
+  db,
+  formatDateToKey,
+  MOOD_META,
+  type CalendarEvent,
+  type CountdownItem,
+  type TaskItem,
+  type TodoItem,
+} from '../db';
+import { useFocus } from '../contexts/FocusContext';
+
+type CalViewMode = 'month' | 'week' | 'day';
 
 const PRESET_TAGS = ['Học tập', 'Deadline', 'Thi cử', 'Code', 'Cá nhân', 'CLB'];
 
@@ -35,6 +48,7 @@ function getTagStyle(tag: string) {
 }
 
 const WEEKDAYS = ['Thứ 2', 'Thứ 3', 'Thứ 4', 'Thứ 5', 'Thứ 6', 'Thứ 7', 'CN'];
+const HOURS = Array.from({ length: 18 }, (_, i) => i + 6); // 06:00 -> 23:00
 
 function formatDateKey(year: number, month: number, day: number) {
   const m = String(month + 1).padStart(2, '0');
@@ -43,8 +57,18 @@ function formatDateKey(year: number, month: number, day: number) {
 }
 
 export function CalendarView() {
+  const { startTaskFocus } = useFocus();
   const events = useLiveQuery(() => db.events.toArray()) ?? [];
   const journals = useLiveQuery(() => db.journals.toArray()) ?? [];
+  const countdowns = useLiveQuery(() => db.countdowns.toArray()) ?? [];
+  const tasks = useLiveQuery(() => db.tasks.toArray()) ?? [];
+  const areas = useLiveQuery(() => db.lifeAreas.toArray()) ?? [];
+
+  const areaMap = useMemo(() => {
+    const m = new Map<number, (typeof areas)[number]>();
+    areas.forEach((a) => a.id && m.set(a.id, a));
+    return m;
+  }, [areas]);
 
   const moodByDate = useMemo(() => {
     const map: Record<string, string> = {};
@@ -53,12 +77,32 @@ export function CalendarView() {
     }
     return map;
   }, [journals]);
+
+  const countdownsByDate = useMemo(() => {
+    const map: Record<string, CountdownItem[]> = {};
+    for (const cd of countdowns) {
+      if (!map[cd.targetDate]) map[cd.targetDate] = [];
+      map[cd.targetDate].push(cd);
+    }
+    return map;
+  }, [countdowns]);
+
+  const tasksByDate = useMemo(() => {
+    const map: Record<string, TaskItem[]> = {};
+    for (const t of tasks) {
+      if (!t.date) continue;
+      if (!map[t.date]) map[t.date] = [];
+      map[t.date].push(t);
+    }
+    return map;
+  }, [tasks]);
+
   const today = new Date();
+  const [viewMode, setViewMode] = useState<CalViewMode>('month');
+  const [anchorDate, setAnchorDate] = useState<Date>(() => new Date());
+  const [dragTargetKey, setDragTargetKey] = useState<string | null>(null);
 
-  const [currentYear, setCurrentYear] = useState(today.getFullYear());
-  const [currentMonth, setCurrentMonth] = useState(today.getMonth());
-
-  // State Modal
+  // State Modal sự kiện
   const [modalOpen, setModalOpen] = useState(false);
   const [editingId, setEditingId] = useState<number | null>(null);
   const [selectedDate, setSelectedDate] = useState('');
@@ -69,6 +113,9 @@ export function CalendarView() {
   const [todos, setTodos] = useState<TodoItem[]>([]);
   const [todoInput, setTodoInput] = useState('');
 
+  const currentYear = anchorDate.getFullYear();
+  const currentMonth = anchorDate.getMonth();
+  const anchorKey = formatDateToKey(anchorDate);
   const todayKey = formatDateKey(
     today.getFullYear(),
     today.getMonth(),
@@ -116,6 +163,27 @@ export function CalendarView() {
 
     return cells;
   }, [currentYear, currentMonth]);
+
+  // 7 ngày trong tuần của anchorDate (T2 -> CN)
+  const weekDays = useMemo(() => {
+    const dow = anchorDate.getDay();
+    const diffToMon = dow === 0 ? -6 : 1 - dow;
+    const mon = new Date(
+      anchorDate.getFullYear(),
+      anchorDate.getMonth(),
+      anchorDate.getDate() + diffToMon
+    );
+    return WEEKDAYS.map((label, idx) => {
+      const d = new Date(mon.getFullYear(), mon.getMonth(), mon.getDate() + idx);
+      return {
+        label,
+        date: d,
+        dateKey: formatDateToKey(d),
+        dayNum: d.getDate(),
+        monthNum: d.getMonth() + 1,
+      };
+    });
+  }, [anchorDate]);
 
   const eventsByDate = useMemo(() => {
     const map: Record<string, CalendarEvent[]> = {};
@@ -168,7 +236,6 @@ export function CalendarView() {
     }
   };
 
-  // Quản lý To-do list trong sự kiện
   const addTodo = () => {
     if (!todoInput.trim()) return;
     setTodos((prev) => [
@@ -246,147 +313,506 @@ export function CalendarView() {
     }
   };
 
-  const prevMonth = () => {
-    if (currentMonth === 0) {
-      setCurrentMonth(11);
-      setCurrentYear((y) => y - 1);
-    } else {
-      setCurrentMonth((m) => m - 1);
-    }
+  const goPrev = () => {
+    setAnchorDate((prev) => {
+      if (viewMode === 'month') {
+        return new Date(prev.getFullYear(), prev.getMonth() - 1, 1);
+      }
+      if (viewMode === 'week') {
+        return new Date(prev.getFullYear(), prev.getMonth(), prev.getDate() - 7);
+      }
+      return new Date(prev.getFullYear(), prev.getMonth(), prev.getDate() - 1);
+    });
   };
 
-  const nextMonth = () => {
-    if (currentMonth === 11) {
-      setCurrentMonth(0);
-      setCurrentYear((y) => y + 1);
-    } else {
-      setCurrentMonth((m) => m + 1);
-    }
+  const goNext = () => {
+    setAnchorDate((prev) => {
+      if (viewMode === 'month') {
+        return new Date(prev.getFullYear(), prev.getMonth() + 1, 1);
+      }
+      if (viewMode === 'week') {
+        return new Date(prev.getFullYear(), prev.getMonth(), prev.getDate() + 7);
+      }
+      return new Date(prev.getFullYear(), prev.getMonth(), prev.getDate() + 1);
+    });
   };
 
-  const goToday = () => {
-    setCurrentYear(today.getFullYear());
-    setCurrentMonth(today.getMonth());
+  const goToday = () => setAnchorDate(new Date());
+
+  const toggleTaskDone = async (task: TaskItem) => {
+    if (!task.id) return;
+    await db.tasks.update(task.id, {
+      status: task.status === 'done' ? 'todo' : 'done',
+      updatedAt: Date.now(),
+    });
+  };
+
+  const handleTaskDropOnSlot = async (
+    e: React.DragEvent,
+    dateKey: string,
+    hourStr?: string
+  ) => {
+    e.preventDefault();
+    setDragTargetKey(null);
+    const taskId = Number(e.dataTransfer.getData('text/task-id'));
+    if (!taskId) return;
+    await db.tasks.update(taskId, {
+      date: dateKey,
+      startTime: hourStr,
+      updatedAt: Date.now(),
+    });
   };
 
   const completedCount = todos.filter((t) => t.done).length;
 
+  const headerTitle =
+    viewMode === 'month'
+      ? `Tháng ${currentMonth + 1}, ${currentYear}`
+      : viewMode === 'week'
+      ? `Tuần ${weekDays[0].dayNum}/${weekDays[0].monthNum} – ${weekDays[6].dayNum}/${weekDays[6].monthNum}/${currentYear}`
+      : anchorDate.toLocaleDateString('vi-VN', {
+          weekday: 'long',
+          day: '2-digit',
+          month: '2-digit',
+          year: 'numeric',
+        });
+
   return (
     <div className="calendar-wrapper">
-      <div className="calendar-header">
+      <div className="calendar-header" style={{ flexWrap: 'wrap', gap: 10 }}>
         <div className="calendar-title-group">
           <CalIcon size={22} />
-          <h1>
-            Tháng {currentMonth + 1}, {currentYear}
-          </h1>
+          <h1>{headerTitle}</h1>
         </div>
 
-        <div className="calendar-controls">
-          <button className="cal-btn" onClick={goToday}>
+        <div className="calendar-controls" style={{ flexWrap: 'wrap' }}>
+          <div className="cal-mode-switch">
+            {(
+              [
+                ['month', 'Tháng'],
+                ['week', 'Tuần'],
+                ['day', 'Ngày'],
+              ] as Array<[CalViewMode, string]>
+            ).map(([m, label]) => (
+              <button
+                key={m}
+                type="button"
+                className={`cal-mode-btn ${viewMode === m ? 'active' : ''}`}
+                onClick={() => setViewMode(m)}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+
+          <button type="button" className="cal-btn" onClick={goToday}>
             Hôm nay
           </button>
-          <button className="cal-btn" onClick={prevMonth} title="Tháng trước">
+          <button type="button" className="cal-btn" onClick={goPrev} title="Trước">
             <ChevronLeft size={16} />
           </button>
-          <button className="cal-btn" onClick={nextMonth} title="Tháng sau">
+          <button type="button" className="cal-btn" onClick={goNext} title="Sau">
             <ChevronRight size={16} />
           </button>
         </div>
       </div>
 
-      <div className="calendar-grid">
-        {WEEKDAYS.map((day) => (
-          <div key={day} className="calendar-weekday">
-            {day}
-          </div>
-        ))}
+      {/* ==================== CHẾ ĐỘ THÁNG ==================== */}
+      {viewMode === 'month' && (
+        <div className="calendar-grid">
+          {WEEKDAYS.map((day) => (
+            <div key={day} className="calendar-weekday">
+              {day}
+            </div>
+          ))}
 
-        {calendarDays.map((cell) => {
-          const dayEvents = eventsByDate[cell.dateKey] || [];
-          const isToday = cell.dateKey === todayKey;
+          {calendarDays.map((cell) => {
+            const dayEvents = eventsByDate[cell.dateKey] || [];
+            const dayCountdowns = countdownsByDate[cell.dateKey] || [];
+            const dayTasks = tasksByDate[cell.dateKey] || [];
+            const isToday = cell.dateKey === todayKey;
 
-          return (
-            <div
-              key={cell.dateKey}
-              className={`calendar-cell ${
-                !cell.isCurrentMonth ? 'other-month' : ''
-              }`}
-              onClick={() => openCreateModal(cell.dateKey)}
-            >
-            <div className="cell-top">
-                <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
-                  <span className={`day-number ${isToday ? 'today-badge' : ''}`}>
-                    {cell.dayNumber}
-                  </span>
-                  {moodByDate[cell.dateKey] && (
-                    <span className="cal-mood-emoji" title="Tâm trạng trong nhật ký">
-                      {moodByDate[cell.dateKey]}
+            return (
+              <div
+                key={cell.dateKey}
+                className={`calendar-cell ${
+                  !cell.isCurrentMonth ? 'other-month' : ''
+                }`}
+                onClick={() => openCreateModal(cell.dateKey)}
+              >
+                <div className="cell-top">
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+                    <span className={`day-number ${isToday ? 'today-badge' : ''}`}>
+                      {cell.dayNumber}
                     </span>
-                  )}
+                    {moodByDate[cell.dateKey] && (
+                      <span
+                        className="cal-mood-emoji"
+                        title="Tâm trạng trong nhật ký"
+                      >
+                        {moodByDate[cell.dateKey]}
+                      </span>
+                    )}
+                  </div>
+                  <button
+                    type="button"
+                    className="add-event-hint"
+                    title="Thêm sự kiện mới"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      openCreateModal(cell.dateKey);
+                    }}
+                  >
+                    <Plus size={13} />
+                  </button>
                 </div>
-                <button
-                  className="add-event-hint"
-                  title="Thêm mục mới"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    openCreateModal(cell.dateKey);
-                  }}
-                >
-                  <Plus size={13} />
-                </button>
-              </div>
 
-              <div className="cell-events">
-                {dayEvents.map((ev) => {
-                  const evTodos = ev.todos || [];
-                  const doneCount = evTodos.filter((t) => t.done).length;
-                  const allDone =
-                    evTodos.length > 0 && doneCount === evTodos.length;
-
-                  return (
+                <div className="cell-events">
+                  {dayCountdowns.map((cd) => (
                     <div
-                      key={ev.id}
+                      key={`cd-${cd.id}`}
+                      className="cal-countdown-chip"
+                      onClick={(e) => e.stopPropagation()}
+                      title={`Mốc đếm ngược: ${cd.title}`}
+                    >
+                      <Hourglass size={10} /> {cd.title}
+                    </div>
+                  ))}
+
+                  {dayTasks.map((t) => (
+                    <div
+                      key={`task-${t.id}`}
+                      className={`cal-task-mini ${
+                        t.status === 'done' ? 'done' : ''
+                      }`}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        void toggleTaskDone(t);
+                      }}
+                      title="Bấm để đánh dấu hoàn thành"
+                    >
+                      <span>{t.startTime ? `${t.startTime} ` : '• '}</span>
+                      <span>{t.title}</span>
+                    </div>
+                  ))}
+
+                  {dayEvents.map((ev) => {
+                    const evTodos = ev.todos || [];
+                    const doneCount = evTodos.filter((t) => t.done).length;
+                    const allDone =
+                      evTodos.length > 0 && doneCount === evTodos.length;
+
+                    return (
+                      <div
+                        key={ev.id}
+                        className="notion-event-card"
+                        onClick={(e) => openEditModal(e, ev)}
+                      >
+                        <div className="notion-card-title">{ev.title}</div>
+
+                        {ev.tags && ev.tags.length > 0 && (
+                          <div className="notion-card-tags">
+                            {ev.tags.map((t) => (
+                              <span
+                                key={t}
+                                className="notion-tag"
+                                style={getTagStyle(t)}
+                              >
+                                {t}
+                              </span>
+                            ))}
+                          </div>
+                        )}
+
+                        {evTodos.length > 0 && (
+                          <div
+                            className={`card-todo-badge ${
+                              allDone ? 'all-done' : ''
+                            }`}
+                          >
+                            <CheckSquare size={11} />
+                            <span>
+                              {doneCount}/{evTodos.length}
+                            </span>
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      )}
+
+      {/* ==================== CHẾ ĐỘ TUẦN (7 NGÀY + KÉO THẢ TIME BLOCK) ==================== */}
+      {viewMode === 'week' && (
+        <div className="cal-week-wrap">
+          <div className="cal-week-grid">
+            <div className="cal-week-corner">Giờ</div>
+            {weekDays.map((wd) => (
+              <div
+                key={wd.dateKey}
+                className={`cal-week-day-head ${
+                  wd.dateKey === todayKey ? 'is-today' : ''
+                }`}
+                onClick={() => {
+                  setAnchorDate(wd.date);
+                  setViewMode('day');
+                }}
+                title="Bấm để mở lịch chi tiết ngày này"
+              >
+                <span>{wd.label}</span>
+                <strong>
+                  {wd.dayNum}/{wd.monthNum} {moodByDate[wd.dateKey] || ''}
+                </strong>
+              </div>
+            ))}
+
+            {/* Hàng Cả ngày: Countdown + Sự kiện + Task chưa gắn giờ */}
+            <div className="cal-week-time-cell">Cả ngày</div>
+            {weekDays.map((wd) => {
+              const slotId = `allday-${wd.dateKey}`;
+              const dayEvents = eventsByDate[wd.dateKey] || [];
+              const dayCountdowns = countdownsByDate[wd.dateKey] || [];
+              const unTimedTasks = (tasksByDate[wd.dateKey] || []).filter(
+                (t) => !t.startTime
+              );
+              return (
+                <div
+                  key={slotId}
+                  className={`cal-week-cell allday ${
+                    dragTargetKey === slotId ? 'drag-over' : ''
+                  }`}
+                  onClick={() => openCreateModal(wd.dateKey)}
+                  onDragOver={(e) => {
+                    e.preventDefault();
+                    setDragTargetKey(slotId);
+                  }}
+                  onDragLeave={() => setDragTargetKey(null)}
+                  onDrop={(e) => void handleTaskDropOnSlot(e, wd.dateKey, undefined)}
+                >
+                  {dayCountdowns.map((cd) => (
+                    <div key={`wcd-${cd.id}`} className="cal-countdown-chip">
+                      <Hourglass size={10} /> {cd.title}
+                    </div>
+                  ))}
+                  {dayEvents.map((ev) => (
+                    <div
+                      key={`wev-${ev.id}`}
                       className="notion-event-card"
                       onClick={(e) => openEditModal(e, ev)}
                     >
                       <div className="notion-card-title">{ev.title}</div>
-
-                      {ev.tags && ev.tags.length > 0 && (
-                        <div className="notion-card-tags">
-                          {ev.tags.map((t) => (
-                            <span
-                              key={t}
-                              className="notion-tag"
-                              style={getTagStyle(t)}
-                            >
-                              {t}
-                            </span>
-                          ))}
-                        </div>
-                      )}
-
-                      {evTodos.length > 0 && (
-                        <div
-                          className={`card-todo-badge ${
-                            allDone ? 'all-done' : ''
-                          }`}
-                        >
-                          <CheckSquare size={11} />
-                          <span>
-                            {doneCount}/{evTodos.length}
-                          </span>
-                        </div>
-                      )}
                     </div>
-                  );
-                })}
-              </div>
-            </div>
-          );
-        })}
-      </div>
+                  ))}
+                  {unTimedTasks.map((t) => (
+                    <div
+                      key={`wt-${t.id}`}
+                      draggable
+                      onDragStart={(e) => {
+                        if (t.id) e.dataTransfer.setData('text/task-id', String(t.id));
+                      }}
+                      className={`cal-task-mini ${
+                        t.status === 'done' ? 'done' : ''
+                      }`}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        void toggleTaskDone(t);
+                      }}
+                    >
+                      • {t.title}
+                    </div>
+                  ))}
+                </div>
+              );
+            })}
 
-      {/* Modal kiểu Notion Page Property */}
+            {/* Các khung giờ 06:00 -> 23:00 */}
+            {HOURS.map((hour) => {
+              const hourStr = `${String(hour).padStart(2, '0')}:00`;
+              return (
+                <React.Fragment key={`row-${hour}`}>
+                  <div className="cal-week-time-cell">
+                    {hourStr}
+                  </div>
+                  {weekDays.map((wd) => {
+                    const slotId = `${wd.dateKey}-${hourStr}`;
+                    const slotTasks = (tasksByDate[wd.dateKey] || []).filter((t) =>
+                      (t.startTime || '').startsWith(
+                        `${String(hour).padStart(2, '0')}:`
+                      )
+                    );
+                    return (
+                      <div
+                        key={slotId}
+                        className={`cal-week-cell ${
+                          dragTargetKey === slotId ? 'drag-over' : ''
+                        }`}
+                        onDragOver={(e) => {
+                          e.preventDefault();
+                          setDragTargetKey(slotId);
+                        }}
+                        onDragLeave={() => setDragTargetKey(null)}
+                        onDrop={(e) =>
+                          void handleTaskDropOnSlot(e, wd.dateKey, hourStr)
+                        }
+                      >
+                        {slotTasks.map((t) => {
+                          const area = t.areaId ? areaMap.get(t.areaId) : null;
+                          return (
+                            <div
+                              key={`wbt-${t.id}`}
+                              draggable
+                              onDragStart={(e) => {
+                                if (t.id) {
+                                  e.dataTransfer.setData(
+                                    'text/task-id',
+                                    String(t.id)
+                                  );
+                                }
+                              }}
+                              className={`cal-week-task-block ${
+                                t.status === 'done' ? 'done' : ''
+                              }`}
+                              style={{
+                                borderLeftColor:
+                                  area?.color || 'var(--accent-coral)',
+                              }}
+                              onClick={() => void toggleTaskDone(t)}
+                              title="Kéo thả để đổi ngày/giờ, bấm để đánh dấu xong"
+                            >
+                              <span>{t.title}</span>
+                              <small>{t.durationMin || 30}p</small>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    );
+                  })}
+                </React.Fragment>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
+      {/* ==================== CHẾ ĐỘ NGÀY (TIMELINE CHI TIẾT) ==================== */}
+      {viewMode === 'day' && (
+        <div className="cal-day-view">
+          <div className="cal-day-summary-row">
+            <button
+              type="button"
+              className="cal-btn primary"
+              onClick={() => openCreateModal(anchorKey)}
+            >
+              <Plus size={14} /> Thêm sự kiện ngày này
+            </button>
+            {(countdownsByDate[anchorKey] || []).map((cd) => (
+              <span key={`dcd-${cd.id}`} className="cal-countdown-chip">
+                <Hourglass size={11} /> {cd.title}
+              </span>
+            ))}
+            {(eventsByDate[anchorKey] || []).map((ev) => (
+              <button
+                key={`dev-${ev.id}`}
+                type="button"
+                className="cal-btn"
+                onClick={(e) => openEditModal(e, ev)}
+              >
+                📅 {ev.title}
+              </button>
+            ))}
+          </div>
+
+          <div className="tb-hours-list">
+            {HOURS.map((hour) => {
+              const hourStr = `${String(hour).padStart(2, '0')}:00`;
+              const slotId = `day-${hourStr}`;
+              const slotTasks = (tasksByDate[anchorKey] || []).filter((t) =>
+                (t.startTime || '').startsWith(`${String(hour).padStart(2, '0')}:`)
+              );
+              return (
+                <div
+                  key={slotId}
+                  className={`tb-hour-row ${
+                    dragTargetKey === slotId ? 'drag-over' : ''
+                  }`}
+                  onDragOver={(e) => {
+                    e.preventDefault();
+                    setDragTargetKey(slotId);
+                  }}
+                  onDragLeave={() => setDragTargetKey(null)}
+                  onDrop={(e) => void handleTaskDropOnSlot(e, anchorKey, hourStr)}
+                >
+                  <div className="tb-hour-label">{hourStr}</div>
+                  <div className="tb-hour-slot">
+                    {slotTasks.map((t) => {
+                      const area = t.areaId ? areaMap.get(t.areaId) : null;
+                      return (
+                        <div
+                          key={`dt-${t.id}`}
+                          draggable
+                          onDragStart={(e) => {
+                            if (t.id) {
+                              e.dataTransfer.setData('text/task-id', String(t.id));
+                            }
+                          }}
+                          className={`tb-scheduled-block ${
+                            t.status === 'done' ? 'is-done' : ''
+                          }`}
+                          style={{
+                            borderLeftColor: area?.color || 'var(--accent-coral)',
+                          }}
+                        >
+                          <div className="tb-block-left">
+                            <button
+                              type="button"
+                              className={`habit-check-btn ${
+                                t.status === 'done' ? 'checked' : ''
+                              }`}
+                              onClick={() => void toggleTaskDone(t)}
+                            >
+                              {t.status === 'done' && <Check size={12} />}
+                            </button>
+                            <div>
+                              <strong
+                                className={t.status === 'done' ? 'todo-done' : ''}
+                              >
+                                {t.title}
+                              </strong>
+                              <div className="tb-block-sub">
+                                <span>{t.startTime}</span>
+                                <span>· {t.durationMin || 30} phút</span>
+                              </div>
+                            </div>
+                          </div>
+                          <button
+                            type="button"
+                            className="plan-focus-btn"
+                            onClick={() =>
+                              startTaskFocus(t.title, {
+                                taskId: t.id,
+                                areaId: t.areaId,
+                                goalId: t.goalId,
+                              })
+                            }
+                          >
+                            <Play size={11} /> Focus
+                          </button>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
+      {/* Modal tạo / sửa sự kiện */}
       {modalOpen && (
         <div className="modal-backdrop" onClick={() => setModalOpen(false)}>
           <form
@@ -396,7 +822,7 @@ export function CalendarView() {
           >
             <div className="modal-header">
               <span className="modal-date-badge">{selectedDate}</span>
-              <div className="header-actions">
+              <div style={{ display: 'flex', gap: 4 }}>
                 {editingId !== null && (
                   <button
                     type="button"
@@ -404,7 +830,7 @@ export function CalendarView() {
                     onClick={handleDelete}
                     title="Xóa sự kiện"
                   >
-                    <Trash2 size={15} />
+                    <Trash2 size={16} />
                   </button>
                 )}
                 <button
@@ -421,17 +847,16 @@ export function CalendarView() {
               type="text"
               autoFocus
               className="notion-modal-title-input"
-              placeholder="Tên sự kiện / công việc..."
+              placeholder="Tên sự kiện / lịch trình..."
               value={title}
               onChange={(e) => setTitle(e.target.value)}
             />
 
-            {/* Khu vực Tags */}
             <div className="notion-prop-row">
               <div className="notion-prop-label">
-                <Tag size={14} /> Tags
+                <Tag size={14} /> Nhãn (Tags)
               </div>
-              <div className="notion-prop-value">
+              <div className="notion-prop-content">
                 <div className="selected-tags-box">
                   {tags.map((t) => (
                     <span
@@ -448,7 +873,7 @@ export function CalendarView() {
                   <input
                     type="text"
                     className="inline-tag-input"
-                    placeholder="Gõ tag + Enter..."
+                    placeholder="Gõ tag mới + Enter..."
                     value={tagInput}
                     onChange={(e) => setTagInput(e.target.value)}
                     onKeyDown={handleTagKeyDown}
@@ -457,8 +882,8 @@ export function CalendarView() {
                 <div className="preset-tags-row">
                   {PRESET_TAGS.filter((t) => !tags.includes(t)).map((t) => (
                     <button
-                      key={t}
                       type="button"
+                      key={t}
                       className="notion-tag preset"
                       style={getTagStyle(t)}
                       onClick={() => toggleTag(t)}
@@ -470,17 +895,15 @@ export function CalendarView() {
               </div>
             </div>
 
-            {/* Khu vực To-do list */}
             <div className="notion-prop-row">
               <div className="notion-prop-label">
-                <CheckSquare size={14} /> To-do list
+                <CheckSquare size={14} /> Danh sách việc cần làm
                 {todos.length > 0 && (
                   <span className="todo-counter">
                     ({completedCount}/{todos.length})
                   </span>
                 )}
               </div>
-
               <div className="todo-list-box">
                 {todos.map((item) => (
                   <div key={item.id} className="todo-item-row">
@@ -525,7 +948,6 @@ export function CalendarView() {
               </div>
             </div>
 
-            {/* Khu vực ghi chú */}
             <div className="notion-prop-row">
               <div className="notion-prop-label">
                 <AlignLeft size={14} /> Ghi chú

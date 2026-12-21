@@ -1,6 +1,14 @@
 
 import { ProfileView } from './components/ProfileView';
 import { DriveSyncWidget } from './components/DriveSyncWidget';
+import { FloatingFocusBar } from './components/FloatingFocusBar';
+import { TasksWorkspaceView } from './components/TasksWorkspaceView';
+import { QuickCaptureModal } from './components/QuickCaptureModal';
+import { CrmView } from './components/CrmView';
+import { WhiteboardView } from './components/WhiteboardView';
+import { InsightsView } from './components/InsightsView';
+import { WikiLinksBar } from './components/WikiLinksBar';
+import { findBacklinksForTitle, type LinkTarget } from './utils/backlinks';
 import { useState, useEffect, useRef, useMemo, useCallback } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import {
@@ -26,10 +34,20 @@ import {
   Flame,
   Cloud,
   LogOut,
+  CheckSquare,
+  Zap,
+  Users,
+  Palette,
+  BarChart3,
+  Link2,
+  Settings,
 } from 'lucide-react';
 import {
   db,
+  ensureDefaultLifeAreas,
+  ENTITY_TYPE_META,
   extractTextFromBlocks,
+  type EntityType,
   type Page,
 } from './db';
 import { Editor } from './components/Editor';
@@ -47,18 +65,27 @@ import {
 } from './utils/firebase.ts';
 import { startFirestoreSync, type SyncStatus } from './utils/firebaseSync';
 
-type ActiveView = 'dashboard' | 'journal' | 'planner' | 'calendar' | 'profile' | 'page' | 'guide';
+type ActiveView = 'dashboard' | 'tasks' | 'journal' | 'planner' | 'calendar' | 'crm' | 'whiteboard' | 'insights' | 'profile' | 'page' | 'guide';
 
 export default function App() {
   const pages = useLiveQuery(() => db.pages.toArray());
   const habits = useLiveQuery(() => db.habits.toArray()) ?? [];
   const journals = useLiveQuery(() => db.journals.toArray()) ?? [];
+  const tasks = useLiveQuery(() => db.tasks.toArray()) ?? [];
+  const quickNotes = useLiveQuery(() => db.quickNotes.toArray()) ?? [];
+  const lifeAreas = useLiveQuery(() => db.lifeAreas.toArray()) ?? [];
 
   const [activeId, setActiveId] = useState<number | null>(null);
   const [activeView, setActiveView] = useState<ActiveView>('dashboard');
   const [search, setSearch] = useState('');
   const [theme, setTheme] = useState<'light' | 'dark'>('light');
   const [sidebarOpen, setSidebarOpen] = useState(true);
+  const [quickCaptureOpen, setQuickCaptureOpen] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [activeWhiteboardId, setActiveWhiteboardId] = useState<number | null>(null);
+  const [pageTypeFilter, setPageTypeFilter] = useState<EntityType | 'all'>('all');
+  const [summaryDraft, setSummaryDraft] = useState('');
+  const [showBacklinks, setShowBacklinks] = useState(false);
   const [expandedIds, setExpandedIds] = useState<Record<number, boolean>>({});
   const [tagInput, setTagInput] = useState('');
   const [titleDraft, setTitleDraft] = useState('');
@@ -83,6 +110,10 @@ export default function App() {
   useEffect(() => {
     document.documentElement.setAttribute('data-theme', theme);
   }, [theme]);
+
+  useEffect(() => {
+    void ensureDefaultLifeAreas();
+  }, []);
 
   useEffect(() => {
     const syncName = () => {
@@ -115,7 +146,12 @@ export default function App() {
 
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+      if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setQuickCaptureOpen((prev) => !prev);
+        return;
+      }
+      if ((e.ctrlKey || e.metaKey) && !e.shiftKey && e.key.toLowerCase() === 'k') {
         e.preventDefault();
         setSidebarOpen(true);
         setTimeout(() => searchInputRef.current?.focus(), 50);
@@ -124,6 +160,9 @@ export default function App() {
         e.preventDefault();
         setSidebarOpen((prev) => !prev);
       }
+      if (e.key === 'Escape') {
+        setSettingsOpen(false);
+      }
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
@@ -131,7 +170,7 @@ export default function App() {
 
   const overallStreak = useMemo(() => {
     const dateSet = new Set<string>();
-    habits.forEach((h) => h.completedDates.forEach((d) => dateSet.add(d)));
+    habits.forEach((h) => (h.completedDates || []).forEach((d) => dateSet.add(d)));
     journals.forEach((j) => dateSet.add(j.date));
     return calculateStreak(Array.from(dateSet));
   }, [habits, journals]);
@@ -157,6 +196,8 @@ export default function App() {
   useEffect(() => {
     flushPendingTitle();
     setTitleDraft(activePage?.title ?? '');
+    setSummaryDraft(activePage?.summary ?? '');
+    setShowBacklinks(false);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activePage?.id]);
 
@@ -190,6 +231,48 @@ export default function App() {
     });
   }, [pages, search]);
 
+  const activePageBacklinks = useMemo(() => {
+    if (!activePage || !pages) return [];
+    return findBacklinksForTitle(activePage.title, activePage.id ?? null, {
+      journals,
+      tasks,
+      quickNotes,
+      pages,
+    });
+  }, [activePage, journals, tasks, quickNotes, pages]);
+
+  const handleJumpTarget = useCallback((target: LinkTarget) => {
+    if (target.kind === 'page') {
+      setActiveId(target.id);
+      setActiveView('page');
+    } else if (target.kind === 'person') {
+      setActiveView('crm');
+    } else if (target.kind === 'goal') {
+      setActiveView('planner');
+    } else if (target.kind === 'whiteboard') {
+      setActiveWhiteboardId(target.id);
+      setActiveView('whiteboard');
+    }
+  }, []);
+
+  const handleCreatePageFromLink = useCallback(async (title: string) => {
+    const clean = title.trim();
+    if (!clean) return;
+    const id = await db.pages.add({
+      title: clean,
+      content: [],
+      parentId: null,
+      isPinned: false,
+      tags: [],
+      entityType: 'doc',
+      areaId: null,
+      summary: '',
+      updatedAt: Date.now(),
+    });
+    setActiveId(Number(id));
+    setActiveView('page');
+  }, []);
+
   const pinnedPages = useMemo(
     () => pages?.filter((p) => p.isPinned) ?? [],
     [pages]
@@ -203,6 +286,9 @@ export default function App() {
       parentId,
       isPinned: false,
       tags: [],
+      entityType: pageTypeFilter === 'all' ? 'doc' : pageTypeFilter,
+      areaId: null,
+      summary: '',
       updatedAt: Date.now(),
     });
     if (parentId !== null) {
@@ -307,7 +393,12 @@ export default function App() {
 
   const renderPageTree = (parentId: number | null = null, depth = 0) => {
     if (!pages) return null;
-    const children = pages.filter((p) => (p.parentId ?? null) === parentId);
+    const children = pages.filter((p) => {
+      if (pageTypeFilter !== 'all') {
+        return depth === 0 && (p.entityType || 'doc') === pageTypeFilter;
+      }
+      return (p.parentId ?? null) === parentId;
+    });
     if (children.length === 0) return null;
 
     return children.map((page) => {
@@ -342,7 +433,9 @@ export default function App() {
               >
                 {isExpanded ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
               </button>
-              <FileText size={14} />
+              <span className="page-type-mini-icon" title={ENTITY_TYPE_META[page.entityType || 'doc']?.label}>
+                {ENTITY_TYPE_META[page.entityType || 'doc']?.icon || '📄'}
+              </span>
               <span className="page-title-text">
                 {page.title || 'Không tiêu đề'}
               </span>
@@ -380,7 +473,7 @@ export default function App() {
     });
   };
 
-  const isPageView = activeView === 'page' && Boolean(activePage);
+  const isPageView = (activeView === 'page' && Boolean(activePage)) || activeView === 'whiteboard';
 
   return (
     <div className="app-layout">
@@ -427,6 +520,14 @@ export default function App() {
               value={search}
               onChange={(e) => setSearch(e.target.value)}
             />
+            <button
+              type="button"
+              className="qc-sidebar-trigger"
+              onClick={() => setQuickCaptureOpen(true)}
+              title="Bắt việc / Ghi chú nhanh (Ctrl+Shift+K)"
+            >
+              <Zap size={13} />
+            </button>
           </div>
 
           {/* Menu điều hướng chính với icon pastel */}
@@ -439,6 +540,15 @@ export default function App() {
                 <Home size={14} />
               </span>
               <span>Trang chủ</span>
+            </button>
+            <button
+              className={`guide-nav-btn ${activeView === 'tasks' ? 'active' : ''}`}
+              onClick={() => setActiveView('tasks')}
+            >
+              <span className="nav-icon-badge icon-tasks">
+                <CheckSquare size={14} />
+              </span>
+              <span>Công việc &amp; Tập trung</span>
             </button>
             <button
               className={`guide-nav-btn ${activeView === 'journal' ? 'active' : ''}`}
@@ -466,6 +576,33 @@ export default function App() {
                 <CalendarDays size={14} />
               </span>
               <span>Bảng lịch</span>
+            </button>
+            <button
+              className={`guide-nav-btn ${activeView === 'crm' ? 'active' : ''}`}
+              onClick={() => setActiveView('crm')}
+            >
+              <span className="nav-icon-badge icon-crm">
+                <Users size={14} />
+              </span>
+              <span>Quan hệ (CRM)</span>
+            </button>
+            <button
+              className={`guide-nav-btn ${activeView === 'whiteboard' ? 'active' : ''}`}
+              onClick={() => setActiveView('whiteboard')}
+            >
+              <span className="nav-icon-badge icon-whiteboard">
+                <Palette size={14} />
+              </span>
+              <span>Bảng trắng (Sơ đồ)</span>
+            </button>
+            <button
+              className={`guide-nav-btn ${activeView === 'insights' ? 'active' : ''}`}
+              onClick={() => setActiveView('insights')}
+            >
+              <span className="nav-icon-badge icon-insights">
+                <BarChart3 size={14} />
+              </span>
+              <span>Thống kê (Insights)</span>
             </button>
             <button
               className={`guide-nav-btn ${activeView === 'profile' ? 'active' : ''}`}
@@ -548,82 +685,56 @@ export default function App() {
                 )}
 
                 <div className="sidebar-section">
-                  <div className="section-label">Tài liệu</div>
+                  <div className="section-label" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                    <span>Tài liệu</span>
+                    <div className="sidebar-type-filter">
+                      <button
+                        type="button"
+                        className={pageTypeFilter === 'all' ? 'active' : ''}
+                        onClick={() => setPageTypeFilter('all')}
+                        title="Tất cả loại"
+                      >
+                        All
+                      </button>
+                      {(Object.keys(ENTITY_TYPE_META) as EntityType[]).map((et) => (
+                        <button
+                          key={et}
+                          type="button"
+                          className={pageTypeFilter === et ? 'active' : ''}
+                          onClick={() => setPageTypeFilter(et)}
+                          title={ENTITY_TYPE_META[et].label}
+                        >
+                          {ENTITY_TYPE_META[et].icon}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
                   {renderPageTree(null, 0)}
                 </div>
               </>
             )}
           </nav>
 
-          {/* Thẻ hồ sơ & đồng bộ dưới cùng */}
+          {/* Nút Cài đặt gọn dưới cùng (gộp Hồ sơ, Cloud Sync & Drive Backup) */}
           <div className="sidebar-bottom">
-            <div className="sidebar-profile-card">
-              <div
-                className="sidebar-profile-top"
-                onClick={() => setActiveView('profile')}
-                title="Mở Hồ sơ & Két sắt"
-              >
-                <div className="sidebar-avatar">
-                  {displayName.charAt(0).toUpperCase()}
-                </div>
-                <div className="sidebar-profile-info">
-                  <div className="sidebar-profile-name">{displayName}</div>
-                  <div className="sidebar-profile-sub">
-                    {pages?.length ?? 0} trang tài liệu
-                  </div>
-                </div>
-              </div>
-
-              <div className="sidebar-profile-stats">
-                <div className="profile-stat-item">
-                  <span className="profile-stat-num coral">
-                    <Flame size={12} /> {overallStreak}
-                  </span>
-                  <span className="profile-stat-label">ngày liền</span>
-                </div>
-                <div className="profile-stat-divider" />
-                <div className="profile-stat-item">
-                  <span className="profile-stat-num">{journals.length}</span>
-                  <span className="profile-stat-label">nhật ký</span>
-                </div>
-              </div>
-            </div>
-
-            <div className="cloud-sync-box">
-              {cloudUser ? (
-                <>
-                  <div className="cloud-sync-row">
-                    <span className={`sync-dot ${syncStatus.state}`} />
-                    <span className="cloud-sync-msg">{syncStatus.message}</span>
-                    <button
-                      className="icon-btn"
-                      onClick={handleGoogleLogout}
-                      title="Đăng xuất đồng bộ Cloud"
-                    >
-                      <LogOut size={13} />
-                    </button>
-                  </div>
-                  <div className="cloud-sync-email">{cloudUser.email}</div>
-                </>
-              ) : (
-                <button
-                  className="footer-btn full-width"
-                  onClick={handleGoogleLogin}
-                  disabled={!isFirebaseConfigured}
-                  title={
-                    isFirebaseConfigured
-                      ? 'Đăng nhập Google để tự động đồng bộ giữa các thiết bị'
-                      : 'Cần cấu hình .env.local để bật Firebase'
-                  }
-                >
-                  <Cloud size={13} />
-                  {isFirebaseConfigured
-                    ? 'Đăng nhập Google (Auto Sync)'
-                    : 'Chưa cấu hình Firebase'}
-                </button>
-              )}
-            </div>
-            <DriveSyncWidget />
+            <button
+              type="button"
+              className={`sidebar-settings-btn ${settingsOpen ? 'active' : ''}`}
+              onClick={() => setSettingsOpen(true)}
+              title="Cài đặt: Hồ sơ, Đồng bộ Cloud & Google Drive"
+            >
+              <span className="sidebar-settings-left">
+                <Settings size={15} />
+                <span>Cài đặt</span>
+              </span>
+              <span className="sidebar-settings-right">
+                <span
+                  className={`sync-dot ${cloudUser ? syncStatus.state : 'idle'}`}
+                  title={cloudUser ? syncStatus.message : 'Chưa đăng nhập Cloud'}
+                />
+                <span className="sidebar-settings-user">{displayName}</span>
+              </span>
+            </button>
           </div>
         </aside>
       )}
@@ -643,13 +754,26 @@ export default function App() {
           <DashboardView
             onNavigate={(v) => setActiveView(v)}
             onCreatePage={() => createPage(null)}
+            onJumpTarget={handleJumpTarget}
+            onCreatePageFromLink={(title) => void handleCreatePageFromLink(title)}
           />
+        ) : activeView === 'tasks' ? (
+          <TasksWorkspaceView />
         ) : activeView === 'journal' ? (
-          <JournalView />
+          <JournalView
+            onJumpTarget={handleJumpTarget}
+            onCreatePageFromLink={(title) => void handleCreatePageFromLink(title)}
+          />
         ) : activeView === 'planner' ? (
           <PlannerView />
         ) : activeView === 'calendar' ? (
           <CalendarView />
+        ) : activeView === 'crm' ? (
+          <CrmView />
+        ) : activeView === 'whiteboard' ? (
+          <WhiteboardView theme={theme} initialBoardId={activeWhiteboardId} />
+        ) : activeView === 'insights' ? (
+          <InsightsView />
         ) : activeView === 'profile' ? (
           <ProfileView />
         ) : activeView === 'guide' ? (
@@ -714,7 +838,118 @@ export default function App() {
                     onChange={(e) => setTagInput(e.target.value)}
                     onKeyDown={addTag}
                   />
+
+                  {/* Phân loại Object Type & Mảng cuộc sống (Capacities style) */}
+                  <div className="page-pkm-controls">
+                    <select
+                      className="task-mini-select"
+                      value={activePage.entityType || 'doc'}
+                      onChange={(e) =>
+                        activePage.id &&
+                        void db.pages.update(activePage.id, {
+                          entityType: e.target.value as EntityType,
+                          updatedAt: Date.now(),
+                        })
+                      }
+                      title="Loại đối tượng tri thức (Object Type)"
+                    >
+                      {(Object.keys(ENTITY_TYPE_META) as EntityType[]).map((et) => (
+                        <option key={et} value={et}>
+                          {ENTITY_TYPE_META[et].icon} {ENTITY_TYPE_META[et].label}
+                        </option>
+                      ))}
+                    </select>
+
+                    <select
+                      className="task-mini-select"
+                      value={activePage.areaId ? String(activePage.areaId) : ''}
+                      onChange={(e) =>
+                        activePage.id &&
+                        void db.pages.update(activePage.id, {
+                          areaId: e.target.value ? Number(e.target.value) : null,
+                          updatedAt: Date.now(),
+                        })
+                      }
+                      title="Gắn vào Mảng cuộc sống"
+                    >
+                      <option value="">Mảng...</option>
+                      {lifeAreas.map((a) => (
+                        <option key={a.id} value={String(a.id)}>
+                          {a.icon} {a.name}
+                        </option>
+                      ))}
+                    </select>
+
+                    <button
+                      type="button"
+                      className={`page-backlinks-toggle ${
+                        activePageBacklinks.length > 0 ? 'has-links' : ''
+                      }`}
+                      onClick={() => setShowBacklinks((v) => !v)}
+                      title="Xem các Nhật ký, Công việc hoặc Trang khác đang nhắc tới trang này"
+                    >
+                      <Link2 size={12} /> {activePageBacklinks.length} Backlinks
+                    </button>
+                  </div>
                 </div>
+
+                {/* Dòng tóm tắt ngắn hỗ trợ gõ [[Tên]] để nối chéo tài liệu */}
+                <div className="page-summary-row">
+                  <input
+                    type="text"
+                    className="page-summary-input"
+                    value={summaryDraft}
+                    onChange={(e) => setSummaryDraft(e.target.value)}
+                    onBlur={() => {
+                      if (activePage.id) {
+                        void db.pages.update(activePage.id, {
+                          summary: summaryDraft.trim(),
+                          updatedAt: Date.now(),
+                        });
+                      }
+                    }}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') e.currentTarget.blur();
+                    }}
+                    placeholder="Ghi chú ngắn / gõ [[Tên]] để tạo liên kết chéo với tài liệu, mục tiêu, CRM hoặc bảng trắng..."
+                  />
+                  <WikiLinksBar
+                    text={summaryDraft}
+                    onJumpTarget={handleJumpTarget}
+                    onCreatePageFromLink={(title) => void handleCreatePageFromLink(title)}
+                    compact
+                  />
+                </div>
+
+                {showBacklinks && (
+                  <div className="page-backlinks-drawer">
+                    {activePageBacklinks.length === 0 ? (
+                      <span className="muted-hint" style={{ fontSize: 12 }}>
+                        Chưa có nơi nào nhắc đến <code>[[{activePage.title}]]</code>. Hãy thử gõ <code>[[{activePage.title}]]</code> trong Nhật ký hoặc Ghi chú nhanh.
+                      </span>
+                    ) : (
+                      activePageBacklinks.map((ref) => (
+                        <button
+                          key={ref.sourceId}
+                          type="button"
+                          className="backlink-ref-item"
+                          onClick={() => {
+                            if (ref.sourceKind === 'journal') setActiveView('journal');
+                            else if (ref.sourceKind === 'task') setActiveView('tasks');
+                            else if (ref.sourceKind === 'quickNote') setActiveView('dashboard');
+                            else if (ref.sourceKind === 'page' && ref.pageId) {
+                              setActiveId(ref.pageId);
+                              setActiveView('page');
+                            }
+                          }}
+                        >
+                          <strong>{ref.sourceLabel}</strong>
+                          <span>{ref.snippet}</span>
+                        </button>
+                      ))
+                    )}
+                  </div>
+                )}
               </div>
 
               <Editor
@@ -743,6 +978,115 @@ export default function App() {
           </div>
         )}
       </main>
+      <FloatingFocusBar theme={theme} />
+      <QuickCaptureModal isOpen={quickCaptureOpen} onClose={() => setQuickCaptureOpen(false)} />
+
+      {settingsOpen && (
+        <div
+          className="modal-backdrop"
+          style={{ zIndex: 9900 }}
+          onClick={() => setSettingsOpen(false)}
+        >
+          <div
+            className="event-modal settings-modal"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="modal-header">
+              <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
+                <Settings size={16} />
+                Cài đặt &amp; Đồng bộ
+              </span>
+              <button
+                type="button"
+                className="icon-btn"
+                onClick={() => setSettingsOpen(false)}
+                title="Đóng (Esc)"
+              >
+                <X size={16} />
+              </button>
+            </div>
+
+            <div className="settings-modal-stack">
+              <div className="settings-section-label">Hồ sơ &amp; Thống kê</div>
+              <div className="sidebar-profile-card">
+                <div
+                  className="sidebar-profile-top"
+                  onClick={() => {
+                    setActiveView('profile');
+                    setSettingsOpen(false);
+                  }}
+                  title="Mở Hồ sơ & Két sắt"
+                >
+                  <div className="sidebar-avatar">
+                    {displayName.charAt(0).toUpperCase()}
+                  </div>
+                  <div className="sidebar-profile-info">
+                    <div className="sidebar-profile-name">{displayName}</div>
+                    <div className="sidebar-profile-sub">
+                      {pages?.length ?? 0} trang tài liệu
+                    </div>
+                  </div>
+                </div>
+
+                <div className="sidebar-profile-stats">
+                  <div className="profile-stat-item">
+                    <span className="profile-stat-num coral">
+                      <Flame size={12} /> {overallStreak}
+                    </span>
+                    <span className="profile-stat-label">ngày liền</span>
+                  </div>
+                  <div className="profile-stat-divider" />
+                  <div className="profile-stat-item">
+                    <span className="profile-stat-num">{journals.length}</span>
+                    <span className="profile-stat-label">nhật ký</span>
+                  </div>
+                </div>
+              </div>
+
+              <div className="settings-section-label">Đồng bộ Firebase Cloud</div>
+              <div className="cloud-sync-box">
+                {cloudUser ? (
+                  <>
+                    <div className="cloud-sync-row">
+                      <span className={`sync-dot ${syncStatus.state}`} />
+                      <span className="cloud-sync-msg">{syncStatus.message}</span>
+                      <button
+                        type="button"
+                        className="icon-btn"
+                        onClick={handleGoogleLogout}
+                        title="Đăng xuất đồng bộ Cloud"
+                      >
+                        <LogOut size={13} />
+                      </button>
+                    </div>
+                    <div className="cloud-sync-email">{cloudUser.email}</div>
+                  </>
+                ) : (
+                  <button
+                    type="button"
+                    className="footer-btn full-width"
+                    onClick={handleGoogleLogin}
+                    disabled={!isFirebaseConfigured}
+                    title={
+                      isFirebaseConfigured
+                        ? 'Đăng nhập Google để tự động đồng bộ giữa các thiết bị'
+                        : 'Cần cấu hình .env.local để bật Firebase'
+                    }
+                  >
+                    <Cloud size={13} />
+                    {isFirebaseConfigured
+                      ? 'Đăng nhập Google (Auto Sync)'
+                      : 'Chưa cấu hình Firebase'}
+                  </button>
+                )}
+              </div>
+
+              <div className="settings-section-label">Google Drive Backup &amp; Kho tệp</div>
+              <DriveSyncWidget />
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

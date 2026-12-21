@@ -7,6 +7,7 @@ import {
 
 const ROOT_FOLDER_NAME = 'LocalNotion_Storage';
 const ATTACHMENTS_FOLDER_NAME = 'Attachments';
+const WHITEBOARDS_FOLDER_NAME = 'Whiteboards';
 const BACKUP_FILE_NAME = 'local-notion-backup.json';
 const LAST_BACKUP_KEY = 'local_notion_last_drive_backup';
 
@@ -448,5 +449,86 @@ export async function deleteDriveAttachment(fileId: string): Promise<void> {
   );
   if (!res.ok && res.status !== 204) {
     throw new Error(`Không xóa được tệp trên Drive (${res.status})`);
+  }
+}
+
+
+/**
+ * Lưu dữ liệu JSON của Bảng trắng vô cực lên Google Drive (LocalNotion_Storage/Whiteboards/)
+ * để không làm nặng Firebase Firestore (giới hạn ~1 MiB/doc).
+ */
+export async function saveWhiteboardToDrive(
+  title: string,
+  sceneJson: string,
+  existingFileId?: string
+): Promise<{ fileId: string; modifiedTime: string }> {
+  const token = await ensureGoogleToken();
+  const rootId = await findOrCreateFolder(token, ROOT_FOLDER_NAME);
+  const wbFolderId = await findOrCreateFolder(
+    token,
+    WHITEBOARDS_FOLDER_NAME,
+    rootId
+  );
+
+  const safeFileName = `${title.trim().replace(/[\\/:*?"<>|]/g, '_') || 'Whiteboard'}.whiteboard.json`;
+  const isUpdate = Boolean(existingFileId);
+  const metadata = isUpdate
+    ? { name: safeFileName, mimeType: 'application/json' }
+    : {
+        name: safeFileName,
+        parents: [wbFolderId],
+        mimeType: 'application/json',
+      };
+
+  const { body, contentType } = buildMultipartBody(
+    metadata,
+    sceneJson,
+    'application/json'
+  );
+
+  const endpoint = isUpdate
+    ? `https://www.googleapis.com/upload/drive/v3/files/${encodeURIComponent(
+        existingFileId!
+      )}?uploadType=multipart&fields=id,modifiedTime`
+    : 'https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&fields=id,modifiedTime';
+
+  const res = await driveFetch(endpoint, token, {
+    method: isUpdate ? 'PATCH' : 'POST',
+    headers: { 'Content-Type': contentType },
+    body,
+  });
+
+  if (!res.ok) {
+    throw new Error(`Không thể lưu bảng trắng lên Google Drive (${res.status})`);
+  }
+
+  const saved = await res.json();
+  return {
+    fileId: saved.id as string,
+    modifiedTime: saved.modifiedTime || new Date().toISOString(),
+  };
+}
+
+export async function loadWhiteboardFromDrive(fileId: string): Promise<string> {
+  const token = await ensureGoogleToken();
+  const res = await driveFetch(
+    `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(fileId)}?alt=media`,
+    token
+  );
+  if (!res.ok) {
+    throw new Error(`Không thể tải bảng trắng từ Google Drive (${res.status})`);
+  }
+  return res.text();
+}
+
+export async function deleteWhiteboardFromDrive(fileId: string): Promise<void> {
+  const token = await ensureGoogleToken();
+  const res = await driveFetch(
+    `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(fileId)}`,
+    token,
+    { method: 'DELETE' }
+  );
+  if (!res.ok && res.status !== 204 && res.status !== 404) {
+    throw new Error(`Không xóa được bảng trắng trên Drive (${res.status})`);
   }
 }

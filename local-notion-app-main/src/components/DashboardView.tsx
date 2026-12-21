@@ -16,19 +16,35 @@ import {
   CheckCircle2,
   MoreHorizontal,
   Pencil,
+  Play,
+  Timer,
+  Users,
+  Cake,
+  BarChart3,
+  Palette,
 } from 'lucide-react';
 import {
   db,
   getTodayKey,
   MOOD_META,
+  PRIORITY_META,
   type CalendarEvent,
   type Habit,
+  type TaskItem,
+  type TaskPriority,
 } from '../db';
 import { calculateStreak } from './PlannerView';
+import { CountdownWidget } from './CountdownWidget';
+import { useFocus } from '../contexts/FocusContext';
+import { daysSinceLastContact, daysUntilNextBirthday } from './CrmView';
+import { WikiLinksBar } from './WikiLinksBar';
+import type { LinkTarget } from '../utils/backlinks';
 
 interface DashboardProps {
-  onNavigate: (view: 'journal' | 'planner' | 'calendar' | 'profile' | 'guide') => void;
+  onNavigate: (view: 'tasks' | 'journal' | 'planner' | 'calendar' | 'crm' | 'whiteboard' | 'insights' | 'profile' | 'guide') => void;
   onCreatePage?: () => void;
+  onJumpTarget?: (target: LinkTarget) => void;
+  onCreatePageFromLink?: (title: string) => void;
 }
 
 interface TodayPlanItem {
@@ -37,7 +53,9 @@ interface TodayPlanItem {
   title: string;
   meta: string;
   done: boolean;
-  iconType: 'habit' | 'event';
+  iconType: 'habit' | 'event' | 'task';
+  priority?: TaskPriority;
+  focusMeta?: { taskId?: number; areaId?: number | null; goalId?: number | null };
   onToggle: () => void;
 }
 
@@ -50,8 +68,9 @@ function formatDateKey(d: Date): string {
   return `${y}-${m}-${day}`;
 }
 
-export function DashboardView({ onNavigate, onCreatePage }: DashboardProps) {
+export function DashboardView({ onNavigate, onCreatePage, onJumpTarget, onCreatePageFromLink }: DashboardProps) {
   const todayKey = getTodayKey();
+  const { startTaskFocus } = useFocus();
   const [quickText, setQuickText] = useState('');
   const [displayName, setDisplayName] = useState<string>(
     () => localStorage.getItem('local_notion_display_name') || 'Bạn'
@@ -70,10 +89,31 @@ export function DashboardView({ onNavigate, onCreatePage }: DashboardProps) {
     ) ?? [];
   const allEventsCount = useLiveQuery(() => db.events.count()) ?? 0;
   const habits = useLiveQuery(() => db.habits.toArray()) ?? [];
+  const people = useLiveQuery(() => db.people.toArray()) ?? [];
+  const todayTasks =
+    useLiveQuery(
+      () => db.tasks.where('date').equals(todayKey).toArray(),
+      [todayKey]
+    ) ?? [];
+  const allPendingTasksCount =
+    useLiveQuery(() => db.tasks.where('status').notEqual('done').count()) ?? 0;
   const goals =
     useLiveQuery(() => db.goals.orderBy('updatedAt').reverse().toArray()) ?? [];
   const pagesCount = useLiveQuery(() => db.pages.count()) ?? 0;
   const coursesCount = useLiveQuery(() => db.courses.count()) ?? 0;
+  const todayFocusSessions =
+    useLiveQuery(() => {
+      const startOfDay = new Date();
+      startOfDay.setHours(0, 0, 0, 0);
+      return db.focusSessions
+        .where('startedAt')
+        .aboveOrEqual(startOfDay.getTime())
+        .toArray();
+    }, [todayKey]) ?? [];
+  const todayFocusMinutes = Math.round(
+    todayFocusSessions.reduce((acc, s) => acc + (s.durationSec || 0), 0) / 60
+  );
+
   const quickNotes =
     useLiveQuery(() =>
       db.quickNotes.orderBy('createdAt').reverse().toArray()
@@ -87,7 +127,7 @@ export function DashboardView({ onNavigate, onCreatePage }: DashboardProps) {
   // Tổng hợp ngày có hoạt động (thói quen hoặc nhật ký) để tính chuỗi và thanh 7 ngày trong tuần
   const activeDateSet = useMemo(() => {
     const set = new Set<string>();
-    habits.forEach((h) => h.completedDates.forEach((d) => set.add(d)));
+    habits.forEach((h) => (h.completedDates || []).forEach((d) => set.add(d)));
     allJournals.forEach((j) => set.add(j.date));
     return set;
   }, [habits, allJournals]);
@@ -129,12 +169,21 @@ export function DashboardView({ onNavigate, onCreatePage }: DashboardProps) {
     });
   };
 
+  const toggleTaskToday = async (task: TaskItem) => {
+    if (!task.id) return;
+    await db.tasks.update(task.id, {
+      status: task.status === 'done' ? 'todo' : 'done',
+      updatedAt: Date.now(),
+    });
+  };
+
   const toggleHabitToday = async (habit: Habit) => {
     if (!habit.id) return;
-    const exists = habit.completedDates.includes(todayKey);
+    const dates = Array.isArray(habit.completedDates) ? habit.completedDates : [];
+    const exists = dates.includes(todayKey);
     const updated = exists
-      ? habit.completedDates.filter((d) => d !== todayKey)
-      : [...habit.completedDates, todayKey];
+      ? dates.filter((d) => d !== todayKey)
+      : [...dates, todayKey];
     await db.habits.update(habit.id, { completedDates: updated });
   };
 
@@ -160,13 +209,53 @@ export function DashboardView({ onNavigate, onCreatePage }: DashboardProps) {
     setEditingName(false);
   };
 
-  const doneHabitsCount = habits.filter((h) =>
-    h.completedDates.includes(todayKey)
+  const buildHabits = useMemo(
+    () => habits.filter((h) => (h.type || 'build') === 'build'),
+    [habits]
+  );
+  const doneHabitsCount = buildHabits.filter((h) =>
+    (h.completedDates || []).includes(todayKey)
   ).length;
 
-  // Gộp việc từ Lịch hôm nay và Thói quen hôm nay vào danh sách "Kế hoạch hôm nay"
+  // Gộp Công việc hôm nay (Must/Should/Want), Lịch hôm nay và Thói quen vào "Kế hoạch hôm nay"
+  // Nhắc nhanh từ Personal CRM (sinh nhật trong 7 ngày hoặc quá hạn hỏi thăm)
+  const crmHighlights = useMemo(() => {
+    const birthdays = people
+      .map((p) => ({ name: p.name, days: daysUntilNextBirthday(p.birthday) }))
+      .filter((x): x is { name: string; days: number } => x.days !== null && x.days <= 7)
+      .sort((a, b) => a.days - b.days);
+    const overdue = people.filter((p) => {
+      if (!p.remindEveryDays || p.remindEveryDays <= 0) return false;
+      const since = daysSinceLastContact(p.lastContactAt);
+      return since === null || since >= p.remindEveryDays;
+    });
+    return { birthdays, overdue };
+  }, [people]);
+
   const todayPlanItems = useMemo<TodayPlanItem[]>(() => {
     const list: TodayPlanItem[] = [];
+    const pOrder: Record<TaskPriority, number> = { must: 0, should: 1, want: 2 };
+
+    const sortedTasks = [...todayTasks].sort((a, b) => {
+      if ((a.status === 'done') !== (b.status === 'done')) {
+        return a.status === 'done' ? 1 : -1;
+      }
+      return (pOrder[a.priority] ?? 1) - (pOrder[b.priority] ?? 1);
+    });
+
+    sortedTasks.forEach((t) => {
+      list.push({
+        id: `task-${t.id}`,
+        category: t.startTime ? `Khung ${t.startTime} · ${t.durationMin || 30}p` : 'Công việc hôm nay',
+        title: t.title,
+        meta: t.completedPomos ? `🍅 ${t.completedPomos}/${t.estimatedPomos || 1}` : `${t.durationMin || 30}p`,
+        done: t.status === 'done',
+        iconType: 'task',
+        priority: t.priority,
+        focusMeta: { taskId: t.id, areaId: t.areaId, goalId: t.goalId },
+        onToggle: () => toggleTaskToday(t),
+      });
+    });
 
     todayEvents.forEach((ev) => {
       if (ev.todos && ev.todos.length > 0) {
@@ -194,9 +283,9 @@ export function DashboardView({ onNavigate, onCreatePage }: DashboardProps) {
       }
     });
 
-    habits.forEach((h) => {
-      const done = h.completedDates.includes(todayKey);
-      const streak = calculateStreak(h.completedDates);
+    buildHabits.forEach((h) => {
+      const done = (h.completedDates || []).includes(todayKey);
+      const streak = calculateStreak(h.completedDates || []);
       list.push({
         id: `habit-${h.id}`,
         category: h.category || 'Thói quen',
@@ -204,12 +293,13 @@ export function DashboardView({ onNavigate, onCreatePage }: DashboardProps) {
         meta: `Chuỗi ${streak} ngày`,
         done,
         iconType: 'habit',
+        focusMeta: { areaId: h.areaId, goalId: h.goalId },
         onToggle: () => toggleHabitToday(h),
       });
     });
 
     return list;
-  }, [todayEvents, habits, todayKey]);
+  }, [todayTasks, todayEvents, buildHabits, todayKey]);
 
   const completedPlanCount = todayPlanItems.filter((i) => i.done).length;
   const firstPendingIndex = todayPlanItems.findIndex((i) => !i.done);
@@ -223,11 +313,11 @@ export function DashboardView({ onNavigate, onCreatePage }: DashboardProps) {
       }, 0);
       return Math.round(totalPct / goals.length);
     }
-    if (habits.length > 0) {
-      return Math.round((doneHabitsCount / habits.length) * 100);
+    if (buildHabits.length > 0) {
+      return Math.round((doneHabitsCount / buildHabits.length) * 100);
     }
     return 0;
-  }, [goals, habits.length, doneHabitsCount]);
+  }, [goals, buildHabits.length, doneHabitsCount]);
 
   return (
     <div className="dashboard-wrapper">
@@ -360,7 +450,7 @@ export function DashboardView({ onNavigate, onCreatePage }: DashboardProps) {
             onClick={() => onNavigate('planner')}
           >
             <span className="tile-badge">
-              {doneHabitsCount}/{habits.length} XONG
+              {doneHabitsCount}/{buildHabits.length} XONG
             </span>
             <h3>Thói quen</h3>
             <p>Điểm danh hằng ngày, giữ chuỗi liên tục</p>
@@ -419,6 +509,39 @@ export function DashboardView({ onNavigate, onCreatePage }: DashboardProps) {
         </div>
       </section>
 
+      {/* Đếm ngược Deadline & Kỳ thi */}
+      <CountdownWidget />
+
+      {(crmHighlights.birthdays.length > 0 || crmHighlights.overdue.length > 0) && (
+        <section
+          className="crm-dash-banner"
+          onClick={() => onNavigate('crm')}
+          title="Bấm để mở Personal CRM"
+        >
+          <div className="crm-dash-banner-left">
+            {crmHighlights.birthdays.length > 0 && (
+              <span className="crm-dash-pill birthday">
+                <Cake size={13} /> Sinh nhật:{' '}
+                {crmHighlights.birthdays
+                  .slice(0, 2)
+                  .map((b) =>
+                    b.days === 0 ? `${b.name} (Hôm nay!)` : `${b.name} (${b.days}n)`
+                  )
+                  .join(', ')}
+              </span>
+            )}
+            {crmHighlights.overdue.length > 0 && (
+              <span className="crm-dash-pill overdue">
+                <Users size={13} /> {crmHighlights.overdue.length} người đến hạn hỏi thăm
+              </span>
+            )}
+          </div>
+          <span className="link-btn">
+            Mở CRM <ArrowRight size={13} />
+          </span>
+        </section>
+      )}
+
       {/* TẦNG 3: Lưới 2 cột — Kế hoạch hôm nay (trái) & Lộ trình (phải) */}
       <section className="dash-bottom-grid">
         {/* Cột trái: Kế hoạch hôm nay */}
@@ -431,11 +554,21 @@ export function DashboardView({ onNavigate, onCreatePage }: DashboardProps) {
               </span>
               <h2>Kế hoạch hôm nay.</h2>
             </div>
-            <div className="dash-plan-circle-badge">
-              <strong>
-                {completedPlanCount}/{todayPlanItems.length}
-              </strong>
-              <span>việc</span>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+              <button
+                type="button"
+                className="cal-btn"
+                onClick={() => onNavigate('tasks')}
+                title="Mở Ma trận Eisenhower & Time Blocking"
+              >
+                Ma trận &amp; Lịch giờ ({allPendingTasksCount}) <ArrowRight size={13} />
+              </button>
+              <div className="dash-plan-circle-badge">
+                <strong>
+                  {completedPlanCount}/{todayPlanItems.length}
+                </strong>
+                <span>việc</span>
+              </div>
             </div>
           </div>
 
@@ -476,7 +609,20 @@ export function DashboardView({ onNavigate, onCreatePage }: DashboardProps) {
                         )}
                       </span>
                       <div className="plan-item-text">
-                        <span className="plan-item-cat">{item.category}</span>
+                        <span className="plan-item-cat" style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                          {item.category}
+                          {item.priority && (
+                            <span
+                              className="task-priority-badge"
+                              style={{
+                                color: PRIORITY_META[item.priority].color,
+                                background: PRIORITY_META[item.priority].bg,
+                              }}
+                            >
+                              {PRIORITY_META[item.priority].short}
+                            </span>
+                          )}
+                        </span>
                         <strong className="plan-item-title">{item.title}</strong>
                       </div>
                     </div>
@@ -487,6 +633,17 @@ export function DashboardView({ onNavigate, onCreatePage }: DashboardProps) {
                       ) : isNext ? (
                         <>
                           <button
+                            type="button"
+                            className="plan-focus-btn"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              startTaskFocus(item.title, item.focusMeta);
+                            }}
+                            title="Bật đồng hồ Focus cho việc này"
+                          >
+                            <Play size={11} /> Tập trung
+                          </button>
+                          <button
                             className="btn-next-pill"
                             onClick={(e) => {
                               e.stopPropagation();
@@ -495,10 +652,20 @@ export function DashboardView({ onNavigate, onCreatePage }: DashboardProps) {
                           >
                             Tiếp theo
                           </button>
-                          <MoreHorizontal size={16} className="plan-more-icon" />
                         </>
                       ) : (
                         <>
+                          <button
+                            type="button"
+                            className="plan-focus-btn"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              startTaskFocus(item.title, item.focusMeta);
+                            }}
+                            title="Bật đồng hồ Focus cho việc này"
+                          >
+                            <Play size={11} /> Focus
+                          </button>
                           <span className="plan-item-meta">{item.meta}</span>
                           <MoreHorizontal size={16} className="plan-more-icon" />
                         </>
@@ -520,9 +687,27 @@ export function DashboardView({ onNavigate, onCreatePage }: DashboardProps) {
               </span>
               <h2>Lộ trình.</h2>
             </div>
-            <button className="roadmap-open-btn" onClick={() => onNavigate('planner')}>
-              Mở <ArrowRight size={14} />
-            </button>
+            <div style={{ display: 'flex', gap: 10, alignItems: 'center' }}>
+              <button
+                type="button"
+                className="roadmap-open-btn"
+                onClick={() => onNavigate('insights')}
+                title="Mở biểu đồ Insights tổng hợp"
+              >
+                <BarChart3 size={13} /> Insights
+              </button>
+              <button
+                type="button"
+                className="roadmap-open-btn"
+                onClick={() => onNavigate('whiteboard')}
+                title="Mở Bảng trắng vô cực"
+              >
+                <Palette size={13} /> Sơ đồ
+              </button>
+              <button className="roadmap-open-btn" onClick={() => onNavigate('planner')}>
+                Mở <ArrowRight size={14} />
+              </button>
+            </div>
           </div>
 
           <div className="roadmap-big-pct">{overallGoalPercent}%</div>
@@ -547,13 +732,15 @@ export function DashboardView({ onNavigate, onCreatePage }: DashboardProps) {
             <div className="roadmap-mini-box">
               <span>Thói quen hôm nay</span>
               <strong>
-                {doneHabitsCount}/{habits.length}
+                {doneHabitsCount}/{buildHabits.length}
               </strong>
             </div>
             <div className="roadmap-mini-box">
-              <span>Tài liệu & Ghi chú</span>
+              <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+                <Timer size={11} /> Tập trung hôm nay
+              </span>
               <strong>
-                {pagesCount}/{pagesCount + quickNotes.length}
+                {todayFocusMinutes} phút
               </strong>
             </div>
           </div>
@@ -628,6 +815,15 @@ export function DashboardView({ onNavigate, onCreatePage }: DashboardProps) {
               </div>
             ))}
           </div>
+        )}
+
+        {onJumpTarget && quickNotes.length > 0 && (
+          <WikiLinksBar
+            text={quickNotes.map((q) => q.text).join(' ')}
+            onJumpTarget={onJumpTarget}
+            onCreatePageFromLink={onCreatePageFromLink}
+            compact
+          />
         )}
       </section>
     </div>

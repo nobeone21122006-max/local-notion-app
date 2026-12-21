@@ -6,7 +6,7 @@ import {
   setDoc,
   type Unsubscribe,
 } from 'firebase/firestore';
-import { db } from '../db';
+import { db, type FocusSession } from '../db';
 import { firestore } from './firebase.ts';
 
 export type SyncState = 'idle' | 'syncing' | 'synced' | 'offline' | 'error';
@@ -23,9 +23,29 @@ const CLIENT_ID =
     : `client_${Date.now()}_${Math.random().toString(36).slice(2)}`;
 
 const DEBOUNCE_MS = 1500;
+const FOCUS_SHARD_PREFIX = 'focus_';
 
 function sanitizeForFirestore<T>(data: T): T {
   return JSON.parse(JSON.stringify(data));
+}
+
+function getMonthShardKey(timestamp: number): string {
+  const d = new Date(timestamp || Date.now());
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  return `${FOCUS_SHARD_PREFIX}${y}_${m}`;
+}
+
+function getMonthRangeFromShardKey(
+  shardKey: string
+): { start: number; end: number } | null {
+  const match = shardKey.match(/^focus_(\d{4})_(\d{2})$/);
+  if (!match) return null;
+  const year = Number(match[1]);
+  const monthIndex = Number(match[2]) - 1;
+  const start = new Date(year, monthIndex, 1, 0, 0, 0, 0).getTime();
+  const end = new Date(year, monthIndex + 1, 1, 0, 0, 0, 0).getTime();
+  return { start, end };
 }
 
 export function startFirestoreSync(
@@ -43,11 +63,72 @@ export function startFirestoreSync(
   const applyingRemote = new Set<string>();
   const timers = new Map<string, ReturnType<typeof setTimeout>>();
   const hookCleanups: Array<() => void> = [];
+  const knownFocusShards = new Set<string>();
   let unsubscribeSnapshot: Unsubscribe | null = null;
   let stopped = false;
 
+  const markSynced = () => {
+    if (stopped) return;
+    const time = new Date().toLocaleTimeString('vi-VN', {
+      hour: '2-digit',
+      minute: '2-digit',
+    });
+    onStatus({ state: 'synced', message: `Đã đồng bộ lúc ${time}` });
+  };
+
+  // Tách bảng focusSessions theo từng tháng (focus_YYYY_MM) để không bao giờ chạm trần ~1 MiB/doc của Firestore
+  const pushFocusSessionsSharded = async () => {
+    if (stopped) return;
+    try {
+      onStatus({ state: 'syncing', message: 'Đang đồng bộ phiên tập trung...' });
+      const rows = await db.focusSessions.toArray();
+      const grouped = new Map<string, FocusSession[]>();
+
+      for (const row of rows) {
+        const key = getMonthShardKey(row.startedAt);
+        const list = grouped.get(key) || [];
+        list.push(row);
+        grouped.set(key, list);
+        knownFocusShards.add(key);
+      }
+
+      // Đảm bảo các tháng trước đó đã từng đồng bộ cũng được cập nhật nếu user xóa hết phiên trong tháng đó
+      for (const key of knownFocusShards) {
+        if (!grouped.has(key)) {
+          grouped.set(key, []);
+        }
+      }
+
+      for (const [shardKey, monthRows] of grouped.entries()) {
+        if (stopped) return;
+        const docRef = doc(fs, 'users', uid, 'tables', shardKey);
+        await setDoc(docRef, {
+          rows: sanitizeForFirestore(monthRows),
+          updatedAt: Date.now(),
+          clientId: CLIENT_ID,
+          sharded: true,
+        });
+      }
+      markSynced();
+    } catch (err: any) {
+      if (!stopped) {
+        onStatus({
+          state: navigator.onLine ? 'error' : 'offline',
+          message: navigator.onLine
+            ? `Lỗi đồng bộ Focus: ${err?.message || 'Không xác định'}`
+            : 'Đang ngoại tuyến (lưu cục bộ)',
+        });
+      }
+    }
+  };
+
   const pushTable = async (tableName: string) => {
     if (stopped) return;
+    if (tableName === 'focusSessions') {
+      await pushFocusSessionsSharded();
+      return;
+    }
+
     const table = db.tables.find((t) => t.name === tableName);
     if (!table) return;
 
@@ -60,13 +141,7 @@ export function startFirestoreSync(
         updatedAt: Date.now(),
         clientId: CLIENT_ID,
       });
-      if (!stopped) {
-        const time = new Date().toLocaleTimeString('vi-VN', {
-          hour: '2-digit',
-          minute: '2-digit',
-        });
-        onStatus({ state: 'synced', message: `Đã đồng bộ lúc ${time}` });
-      }
+      markSynced();
     } catch (err: any) {
       if (!stopped) {
         onStatus({
@@ -115,7 +190,22 @@ export function startFirestoreSync(
       const initialSnap = await getDocs(tablesColRef);
       const remoteNames = new Set(initialSnap.docs.map((d) => d.id));
 
+      for (const name of remoteNames) {
+        if (name.startsWith(FOCUS_SHARD_PREFIX)) {
+          knownFocusShards.add(name);
+        }
+      }
+
       for (const table of db.tables) {
+        if (table.name === 'focusSessions') {
+          const localRows = await db.focusSessions.toArray();
+          const hasAnyRemoteFocus =
+            knownFocusShards.size > 0 || remoteNames.has('focusSessions');
+          if (!hasAnyRemoteFocus && localRows.length > 0) {
+            await pushFocusSessionsSharded();
+          }
+          continue;
+        }
         if (!remoteNames.has(table.name)) {
           const localRows = await table.toArray();
           if (localRows.length > 0) {
@@ -138,16 +228,47 @@ export function startFirestoreSync(
 
           for (const change of changedDocs) {
             if (change.type === 'removed') continue;
-            const tableName = change.doc.id;
+            const docId = change.doc.id;
             const data = change.doc.data();
 
             if (data?.clientId === CLIENT_ID) continue;
             if (!Array.isArray(data?.rows)) continue;
 
-            const table = db.tables.find((t) => t.name === tableName);
+            // Nhận shard theo tháng cho focusSessions (focus_YYYY_MM)
+            if (docId.startsWith(FOCUS_SHARD_PREFIX)) {
+              const range = getMonthRangeFromShardKey(docId);
+              if (!range) continue;
+              knownFocusShards.add(docId);
+
+              applyingRemote.add('focusSessions');
+              try {
+                await db.transaction('rw', db.focusSessions, async () => {
+                  const existingInMonth = await db.focusSessions
+                    .where('startedAt')
+                    .between(range.start, range.end, true, false)
+                    .primaryKeys();
+                  if (existingInMonth.length > 0) {
+                    await db.focusSessions.bulkDelete(existingInMonth);
+                  }
+                  if (data.rows.length > 0) {
+                    await db.focusSessions.bulkPut(data.rows);
+                  }
+                });
+              } finally {
+                applyingRemote.delete('focusSessions');
+              }
+              continue;
+            }
+
+            // Tương thích ngược nếu còn document focusSessions cũ (chưa sharded)
+            if (docId === 'focusSessions' && knownFocusShards.size > 0) {
+              continue;
+            }
+
+            const table = db.tables.find((t) => t.name === docId);
             if (!table) continue;
 
-            applyingRemote.add(tableName);
+            applyingRemote.add(docId);
             try {
               await db.transaction('rw', table, async () => {
                 await table.clear();
@@ -156,15 +277,11 @@ export function startFirestoreSync(
                 }
               });
             } finally {
-              applyingRemote.delete(tableName);
+              applyingRemote.delete(docId);
             }
           }
 
-          const time = new Date().toLocaleTimeString('vi-VN', {
-            hour: '2-digit',
-            minute: '2-digit',
-          });
-          onStatus({ state: 'synced', message: `Đã đồng bộ lúc ${time}` });
+          markSynced();
         },
         (err) => {
           if (!stopped) {

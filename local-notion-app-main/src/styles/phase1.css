@@ -1,0 +1,664 @@
+/* ================= GIAI ĐOẠN 1: COUNTDOWN & FLOCUS FLOATING FOCUS ================= */
+
+/* --- Countdown Widget --- */
+.countdown-add-form {
+  display: grid;
+  grid-template-columns: 2fr 150px 140px 135px auto;
+  gap: 8px;
+  align-items: center;
+}
+
+.countdown-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(235px, 1fr));
+  gap: 10px;
+}
+
+.countdown-card {
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-left: 4px solid var(--accent-coral);
+  border-radius: 14px;
+  padding: 11px 13px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.countdown-card.cd-coral { border-left-color: #e46548; }
+.countdown-card.cd-blue { border-left-color: #3b82f6; }
+.countdown-card.cd-purple { border-left-color: #8b5cf6; }
+.countdown-card.cd-mint { border-left-color: #10b981; }
+.countdown-card.cd-amber { border-left-color: #d97706; }
+
+.countdown-card.urgent {
+  border-color: rgba(228, 101, 72, 0.55);
+  background: rgba(228, 101, 72, 0.08);
+}
+
+.countdown-card.past {
+  opacity: 0.65;
+}
+
+.countdown-card-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.countdown-cat {
+  font-size: 11px;
+  color: var(--text-muted);
+  font-weight: 600;
+}
+
+.countdown-card-body {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.countdown-title {
+  font-size: 13.5px;
+  font-weight: 700;
+  color: var(--text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.countdown-days-pill {
+  flex-shrink: 0;
+  font-size: 11.5px;
+  font-weight: 800;
+  padding: 3px 9px;
+  border-radius: 999px;
+  background: var(--surface);
+  border: 1px solid var(--border-strong);
+  color: var(--text);
+}
+
+.countdown-card.urgent .countdown-days-pill {
+  background: var(--accent-coral);
+  border-color: var(--accent-coral);
+  color: #ffffff;
+}
+
+/* --- Nút tập trung nhanh ngay trên từng việc ở Kế hoạch hôm nay --- */
+.plan-focus-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 5px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--border-strong);
+  background: var(--bg);
+  color: var(--text);
+  font-size: 11.5px;
+  font-weight: 700;
+  font-family: inherit;
+  cursor: pointer;
+  transition: all 0.14s ease;
+}
+
+.plan-focus-btn:hover {
+  background: var(--accent-coral);
+  border-color: var(--accent-coral);
+  color: #ffffff;
+}
+
+/* --- Floating Focus Dock (góc dưới phải màn hình) --- */
+.focus-dock-root {
+  position: fixed;
+  right: 20px;
+  bottom: 18px;
+  z-index: 900;
+}
+
+.focus-pill-bar {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 5px 6px;
+  border-radius: 999px;
+  background: var(--sidebar-bg);
+  border: 1px solid var(--border-strong);
+  box-shadow: 0 10px 26px rgba(44, 38, 32, 0.18);
+}
+
+.focus-pill-main {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 6px 12px;
+  border-radius: 999px;
+  border: none;
+  background: var(--surface);
+  color: var(--text);
+  font-family: inherit;
+  font-size: 13.5px;
+  font-weight: 800;
+  cursor: pointer;
+}
+
+.focus-pill-main.running {
+  background: var(--accent-coral);
+  color: #ffffff;
+}
+
+.focus-pill-clock {
+  font-variant-numeric: tabular-nums;
+}
+
+.focus-live-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #ffffff;
+  animation: focusPulse 1.4s infinite;
+}
+
+@keyframes focusPulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.35; }
+}
+
+.focus-pill-icon {
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text);
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition: background 0.14s ease;
+}
+
+.focus-pill-icon:hover {
+  background: var(--hover);
+}
+
+.focus-dock-card {
+  width: 332px;
+  background: var(--surface);
+  border: 1px solid var(--border-strong);
+  border-radius: 20px;
+  padding: 14px 16px 16px;
+  box-shadow: 0 16px 40px rgba(44, 38, 32, 0.22);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.focus-dock-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.focus-dock-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 13.5px;
+  font-weight: 800;
+  color: var(--text);
+}
+
+.focus-today-chip {
+  font-size: 11px;
+  font-weight: 700;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--hover);
+  color: var(--text-muted);
+}
+
+.focus-task-input {
+  width: 100%;
+  padding: 7px 10px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: var(--bg);
+  color: var(--text);
+  font-size: 12.5px;
+  font-weight: 600;
+  font-family: inherit;
+  outline: none;
+}
+
+.focus-task-input:focus {
+  border-color: var(--accent);
+}
+
+.focus-mode-row {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 5px;
+}
+
+.focus-mode-btn {
+  padding: 5px 4px;
+  font-size: 11px;
+  font-weight: 700;
+  font-family: inherit;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--bg);
+  color: var(--text-muted);
+  cursor: pointer;
+}
+
+.focus-mode-btn.active {
+  background: var(--active);
+  border-color: var(--accent);
+  color: var(--text);
+}
+
+.focus-phase-tabs {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+}
+
+.focus-phase-tabs button {
+  padding: 5px 8px;
+  font-size: 11.5px;
+  font-weight: 600;
+  font-family: inherit;
+  border-radius: 9px;
+  border: 1px solid var(--border);
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+}
+
+.focus-phase-tabs button.active {
+  background: var(--hover);
+  color: var(--text);
+  border-color: var(--border-strong);
+  font-weight: 700;
+}
+
+.focus-clock-display {
+  text-align: center;
+  font-size: 44px;
+  font-weight: 800;
+  letter-spacing: -1px;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.05;
+  color: var(--text);
+  padding: 2px 0;
+}
+
+.focus-progress-track {
+  height: 6px;
+  border-radius: 999px;
+  background: var(--border);
+  overflow: hidden;
+}
+
+.focus-progress-fill {
+  height: 100%;
+  background: var(--accent-coral);
+  transition: width 0.3s ease;
+}
+
+.focus-action-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.focus-start-btn {
+  flex: 1;
+  justify-content: center;
+  padding: 8px 14px;
+}
+
+.focus-start-btn.running {
+  background: var(--accent-coral);
+}
+
+.focus-square-btn {
+  width: 34px;
+  height: 34px;
+  border-radius: 10px;
+  border: 1px solid var(--border-strong);
+  background: var(--bg);
+  color: var(--text);
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.focus-square-btn:hover {
+  background: var(--hover);
+}
+
+.focus-sound-box {
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 8px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.focus-sound-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.focus-sound-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-muted);
+}
+
+.focus-sound-select {
+  padding: 4px 8px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text);
+  font-size: 12px;
+  font-family: inherit;
+  outline: none;
+}
+
+.focus-volume-slider {
+  width: 100%;
+  accent-color: var(--accent-coral);
+  cursor: pointer;
+}
+
+.focus-pip-section {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  border-top: 1px dashed var(--border);
+  padding-top: 10px;
+}
+
+.focus-firefox-pip-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+}
+
+.focus-pip-launch-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 7px 10px;
+  border-radius: 10px;
+  border: 1px solid var(--border-strong);
+  background: var(--bg);
+  color: var(--text);
+  font-size: 11.5px;
+  font-weight: 700;
+  font-family: inherit;
+  cursor: pointer;
+}
+
+.focus-pip-launch-btn.primary {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #ffffff;
+}
+
+.focus-pip-launch-btn.active {
+  background: var(--accent-coral);
+  border-color: var(--accent-coral);
+  color: #ffffff;
+}
+
+.focus-video-hud-box {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.focus-video-preview {
+  width: 100%;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: #000000;
+  display: block;
+}
+
+.focus-video-tip {
+  font-size: 11px;
+  line-height: 1.45;
+  color: var(--text-muted);
+}
+
+/* --- Giao diện bên trong Cửa sổ nổi Flocus (Document PiP & Mini Popup) --- */
+.flocus-pip-shell {
+  height: 100%;
+  box-sizing: border-box;
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  background: var(--surface);
+  color: var(--text);
+}
+
+.flocus-pip-topbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.flocus-pip-badge {
+  font-size: 11px;
+  font-weight: 800;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--hover);
+  color: var(--text);
+}
+
+.flocus-pip-meta {
+  font-size: 11px;
+  color: var(--text-muted);
+  margin-left: auto;
+}
+
+.flocus-pip-close {
+  border: none;
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+  display: inline-flex;
+  padding: 3px;
+  border-radius: 6px;
+}
+
+.flocus-pip-close:hover {
+  background: var(--hover);
+  color: var(--text);
+}
+
+.flocus-pip-task-input {
+  width: 100%;
+  border: 1px solid var(--border);
+  background: var(--bg);
+  color: var(--text);
+  border-radius: 8px;
+  padding: 5px 8px;
+  font-size: 12px;
+  font-weight: 600;
+  font-family: inherit;
+  outline: none;
+}
+
+.flocus-pip-clock {
+  text-align: center;
+  font-size: 46px;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.05;
+}
+
+.flocus-pip-progress-track {
+  height: 5px;
+  border-radius: 999px;
+  background: var(--border);
+  overflow: hidden;
+}
+
+.flocus-pip-progress-fill {
+  height: 100%;
+  background: var(--accent-coral);
+  transition: width 0.3s ease;
+}
+
+.flocus-pip-controls {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.flocus-pip-primary {
+  flex: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 7px 12px;
+  border-radius: 999px;
+  border: none;
+  background: var(--accent);
+  color: #ffffff;
+  font-size: 12.5px;
+  font-weight: 700;
+  font-family: inherit;
+  cursor: pointer;
+}
+
+.flocus-pip-primary.running {
+  background: var(--accent-coral);
+}
+
+.flocus-pip-btn {
+  width: 32px;
+  height: 32px;
+  border-radius: 9px;
+  border: 1px solid var(--border-strong);
+  background: var(--bg);
+  color: var(--text);
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.flocus-pip-btn.active {
+  background: var(--accent-coral);
+  border-color: var(--accent-coral);
+  color: #ffffff;
+}
+
+.flocus-pip-modes {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.flocus-mode-chip {
+  padding: 3px 7px;
+  font-size: 10.5px;
+  font-weight: 700;
+  font-family: inherit;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  background: var(--bg);
+  color: var(--text-muted);
+  cursor: pointer;
+}
+
+.flocus-mode-chip.active {
+  background: var(--active);
+  border-color: var(--accent);
+  color: var(--text);
+}
+
+.flocus-pip-capture {
+  display: flex;
+  gap: 5px;
+  margin-top: auto;
+}
+
+.flocus-pip-capture input {
+  flex: 1;
+  border: 1px solid var(--border);
+  background: var(--bg);
+  color: var(--text);
+  border-radius: 8px;
+  padding: 5px 8px;
+  font-size: 11.5px;
+  font-family: inherit;
+  outline: none;
+}
+
+.flocus-pip-capture button {
+  width: 28px;
+  border-radius: 8px;
+  border: 1px solid var(--border-strong);
+  background: var(--hover);
+  color: var(--text);
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.flocus-pip-hint {
+  font-size: 10.5px;
+  color: var(--text-muted);
+  text-align: center;
+}
+
+/* --- Error Boundary fallback --- */
+.app-crash-fallback {
+  min-height: 100vh;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+}
+
+.app-crash-card {
+  max-width: 460px;
+  background: var(--surface);
+  border: 1px solid var(--border-strong);
+  border-radius: 20px;
+  padding: 24px;
+  box-shadow: var(--shadow-soft);
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+@media (max-width: 960px) {
+  .countdown-add-form {
+    grid-template-columns: 1fr;
+  }
+}
