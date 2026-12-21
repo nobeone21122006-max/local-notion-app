@@ -7,6 +7,7 @@ import './styles/phase1.css';
 import './styles/phase2.css';
 import './styles/phase3.css';
 import './styles/phase4.css';
+import './styles/mobile.css';
 
 class RootErrorBoundary extends React.Component<
   { children: React.ReactNode },

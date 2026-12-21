@@ -1,7 +1,7 @@
 // src/components/QuickCaptureModal.tsx
 import React, { useEffect, useState } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
-import { Zap, CheckSquare, StickyNote, X, Plus } from 'lucide-react';
+import { Zap, CheckSquare, StickyNote, X, Plus, BookHeart, FileText } from 'lucide-react';
 import {
   db,
   EISENHOWER_META,
@@ -14,9 +14,16 @@ import {
 interface QuickCaptureModalProps {
   isOpen: boolean;
   onClose: () => void;
+  onQuickJournal?: () => void;
+  onQuickNewPage?: () => void;
 }
 
-export function QuickCaptureModal({ isOpen, onClose }: QuickCaptureModalProps) {
+export function QuickCaptureModal({
+  isOpen,
+  onClose,
+  onQuickJournal,
+  onQuickNewPage,
+}: QuickCaptureModalProps) {
   const areas = useLiveQuery(() => db.lifeAreas.toArray()) ?? [];
   const goals = useLiveQuery(() => db.goals.toArray()) ?? [];
 
@@ -124,6 +131,35 @@ export function QuickCaptureModal({ isOpen, onClose }: QuickCaptureModalProps) {
             <StickyNote size={14} /> Ghi chú nhanh
           </button>
         </div>
+
+        {(onQuickJournal || onQuickNewPage) && (
+          <div className="qc-mobile-shortcuts">
+            {onQuickJournal && (
+              <button
+                type="button"
+                className="qc-shortcut-chip"
+                onClick={() => {
+                  onClose();
+                  onQuickJournal();
+                }}
+              >
+                <BookHeart size={13} /> Viết nhật ký hôm nay
+              </button>
+            )}
+            {onQuickNewPage && (
+              <button
+                type="button"
+                className="qc-shortcut-chip"
+                onClick={() => {
+                  onClose();
+                  onQuickNewPage();
+                }}
+              >
+                <FileText size={13} /> Tạo trang Docs
+              </button>
+            )}
+          </div>
+        )}
 
         <form onSubmit={handleSubmit} className="qc-form">
           <input

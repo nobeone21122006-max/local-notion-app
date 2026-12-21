@@ -36,6 +36,7 @@ import {
   type TaskPriority,
 } from '../db';
 import { useFocus } from '../contexts/FocusContext';
+import { useIsMobile } from '../hooks/useIsMobile';
 import {
   fetchRepoOpenIssues,
   getSavedGitHubRepos,
@@ -77,6 +78,9 @@ function formatReadableDate(dateKey: string): string {
 export function TasksWorkspaceView() {
   const todayKey = getTodayKey();
   const { startTaskFocus } = useFocus();
+  const isMobile = useIsMobile();
+  const [mobileQuad, setMobileQuad] = useState<EisenhowerQuad>('q1');
+  const [mobileSlotPickerHour, setMobileSlotPickerHour] = useState<string | null>(null);
 
   const tasks =
     useLiveQuery(() => db.tasks.orderBy('updatedAt').reverse().toArray()) ?? [];
@@ -786,10 +790,37 @@ export function TasksWorkspaceView() {
         </section>
       )}
 
-      {/* ==================== TAB 2: MA TRẬN EISENHOWER (4 Ô KÉO THẢ) ==================== */}
+      {/* ==================== TAB 2: MA TRẬN EISENHOWER (4 Ô KÉO THẢ / 1 CHẠM MOBILE) ==================== */}
       {subTab === 'eisenhower' && (
-        <section className="eisenhower-grid">
-          {(['q1', 'q2', 'q3', 'q4'] as EisenhowerQuad[]).map((quad) => {
+        <>
+          {isMobile && (
+            <div className="mobile-quad-pills">
+              {(['q1', 'q2', 'q3', 'q4'] as EisenhowerQuad[]).map((q) => {
+                const cnt = scopedTasks.filter(
+                  (t) => t.status !== 'done' && (t.eisenhower || 'q2') === q
+                ).length;
+                return (
+                  <button
+                    key={`mq-${q}`}
+                    type="button"
+                    className={`mobile-quad-pill ${mobileQuad === q ? 'active' : ''}`}
+                    style={{
+                      borderColor:
+                        mobileQuad === q ? EISENHOWER_META[q].accent : undefined,
+                      color:
+                        mobileQuad === q ? EISENHOWER_META[q].accent : undefined,
+                    }}
+                    onClick={() => setMobileQuad(q)}
+                  >
+                    <strong>{q.toUpperCase()}</strong>
+                    <span>{cnt}</span>
+                  </button>
+                );
+              })}
+            </div>
+          )}
+          <section className="eisenhower-grid">
+          {((isMobile ? [mobileQuad] : ['q1', 'q2', 'q3', 'q4']) as EisenhowerQuad[]).map((quad) => {
             const meta = EISENHOWER_META[quad];
             const quadTasks = scopedTasks.filter(
               (t) => t.status !== 'done' && (t.eisenhower || 'q2') === quad
@@ -852,6 +883,23 @@ export function TasksWorkspaceView() {
                               )}
                             </div>
                           </div>
+                          {isMobile && (
+                            <select
+                              className="task-mini-select"
+                              value={t.eisenhower || 'q2'}
+                              onChange={(e) =>
+                                void updateTaskField(t.id, {
+                                  eisenhower: e.target.value as EisenhowerQuad,
+                                })
+                              }
+                              aria-label="Chuyển ô Eisenhower"
+                            >
+                              <option value="q1">Q1</option>
+                              <option value="q2">Q2</option>
+                              <option value="q3">Q3</option>
+                              <option value="q4">Q4</option>
+                            </select>
+                          )}
                           <button
                             type="button"
                             className="icon-btn"
@@ -906,13 +954,15 @@ export function TasksWorkspaceView() {
               </div>
             );
           })}
-        </section>
+          </section>
+        </>
       )}
 
       {/* ==================== TAB 3: TIME BLOCKING (KÉO THẢ VÀO KHUNG GIỜ) ==================== */}
       {subTab === 'timeblock' && (
         <section className="timeblock-layout">
-          {/* Cột trái: Việc chưa lên giờ & Thói quen */}
+          {/* Cột trái: Việc chưa lên giờ & Thói quen (ẩn trên mobile, thay bằng Bottom Sheet + Xếp giờ) */}
+          {!isMobile && (
           <aside className="planner-section timeblock-sidebar">
             <h3>Việc cần xếp khung giờ</h3>
             <p className="muted-hint" style={{ fontSize: 12, marginBottom: 10 }}>
@@ -996,6 +1046,7 @@ export function TasksWorkspaceView() {
               </div>
             )}
           </aside>
+          )}
 
           {/* Cột phải: Timeline 06:00 -> 23:00 */}
           <div className="planner-section timeblock-timeline-card">
@@ -1142,12 +1193,107 @@ export function TasksWorkspaceView() {
                           </div>
                         );
                       })}
+                      {isMobile && (
+                        <button
+                          type="button"
+                          className="mobile-tb-add-slot-btn"
+                          onClick={() => setMobileSlotPickerHour(hourStr)}
+                        >
+                          <Plus size={12} /> Xếp việc vào {hourStr}
+                        </button>
+                      )}
                     </div>
                   </div>
                 );
               })}
             </div>
           </div>
+
+          {/* Bottom Sheet chọn việc/thói quen để xếp vào khung giờ trên mobile */}
+          {isMobile && mobileSlotPickerHour && (
+            <div
+              className="mobile-sheet-backdrop"
+              onClick={() => setMobileSlotPickerHour(null)}
+            >
+              <div
+                className="mobile-sheet-panel"
+                onClick={(e) => e.stopPropagation()}
+              >
+                <div className="mobile-sheet-handle" />
+                <div className="mobile-sheet-header">
+                  <strong>Xếp lịch lúc {mobileSlotPickerHour} ({tbDate})</strong>
+                  <button
+                    type="button"
+                    className="mobile-top-icon-btn"
+                    onClick={() => setMobileSlotPickerHour(null)}
+                  >
+                    <X size={18} />
+                  </button>
+                </div>
+                <div className="mobile-sheet-body" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+                  <div className="mobile-doc-group-label">Công việc chưa xếp giờ</div>
+                  {unscheduledForTimeBlock.length === 0 ? (
+                    <p className="muted-hint" style={{ fontSize: 13 }}>
+                      Không còn công việc nào chưa xếp giờ.
+                    </p>
+                  ) : (
+                    unscheduledForTimeBlock.map((t) => (
+                      <button
+                        key={`mslot-${t.id}`}
+                        type="button"
+                        className="mobile-slot-pick-item"
+                        onClick={async () => {
+                          await updateTaskField(t.id, {
+                            date: tbDate,
+                            startTime: mobileSlotPickerHour,
+                          });
+                          setMobileSlotPickerHour(null);
+                        }}
+                      >
+                        <strong>{t.title}</strong>
+                        <span className="muted-hint">{t.durationMin || 30}p</span>
+                      </button>
+                    ))
+                  )}
+
+                  {buildHabits.length > 0 && (
+                    <>
+                      <div className="mobile-doc-group-label" style={{ marginTop: 6 }}>
+                        Thói quen hôm nay
+                      </div>
+                      {buildHabits.map((h) => (
+                        <button
+                          key={`mhab-${h.id}`}
+                          type="button"
+                          className="mobile-slot-pick-item"
+                          onClick={async () => {
+                            await db.tasks.add({
+                              title: `🔥 ${h.name}`,
+                              date: tbDate,
+                              startTime: mobileSlotPickerHour,
+                              durationMin: 30,
+                              priority: 'should',
+                              eisenhower: 'q2',
+                              status: 'todo',
+                              areaId: h.areaId ?? null,
+                              goalId: h.goalId ?? null,
+                              estimatedPomos: 1,
+                              completedPomos: 0,
+                              updatedAt: Date.now(),
+                            });
+                            setMobileSlotPickerHour(null);
+                          }}
+                        >
+                          <strong>🔥 {h.name}</strong>
+                          <span className="muted-hint">30p</span>
+                        </button>
+                      ))}
+                    </>
+                  )}
+                </div>
+              </div>
+            </div>
+          )}
         </section>
       )}
 

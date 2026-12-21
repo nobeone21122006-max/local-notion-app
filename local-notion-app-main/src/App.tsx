@@ -4,6 +4,14 @@ import { DriveSyncWidget } from './components/DriveSyncWidget';
 import { FloatingFocusBar } from './components/FloatingFocusBar';
 import { TasksWorkspaceView } from './components/TasksWorkspaceView';
 import { QuickCaptureModal } from './components/QuickCaptureModal';
+import {
+  MobileBottomNav,
+  MobileMoreSheet,
+  MobileSearchSheet,
+  MobileTopBar,
+} from './components/MobileShell';
+import { useIsMobile } from './hooks/useIsMobile';
+import { useFocus } from './contexts/FocusContext';
 import { CrmView } from './components/CrmView';
 import { WhiteboardView } from './components/WhiteboardView';
 import { InsightsView } from './components/InsightsView';
@@ -41,6 +49,8 @@ import {
   BarChart3,
   Link2,
   Settings,
+  Info,
+  ExternalLink,
 } from 'lucide-react';
 import {
   db,
@@ -74,6 +84,9 @@ export default function App() {
   const tasks = useLiveQuery(() => db.tasks.toArray()) ?? [];
   const quickNotes = useLiveQuery(() => db.quickNotes.toArray()) ?? [];
   const lifeAreas = useLiveQuery(() => db.lifeAreas.toArray()) ?? [];
+  const people = useLiveQuery(() => db.people.toArray()) ?? [];
+  const isMobile = useIsMobile();
+  const { setDockOpen } = useFocus();
 
   const [activeId, setActiveId] = useState<number | null>(null);
   const [activeView, setActiveView] = useState<ActiveView>('dashboard');
@@ -82,6 +95,9 @@ export default function App() {
   const [sidebarOpen, setSidebarOpen] = useState(true);
   const [quickCaptureOpen, setQuickCaptureOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [mobileMoreOpen, setMobileMoreOpen] = useState(false);
+  const [mobileSearchOpen, setMobileSearchOpen] = useState(false);
+  const [mobilePageMetaOpen, setMobilePageMetaOpen] = useState(false);
   const [activeWhiteboardId, setActiveWhiteboardId] = useState<number | null>(null);
   const [pageTypeFilter, setPageTypeFilter] = useState<EntityType | 'all'>('all');
   const [summaryDraft, setSummaryDraft] = useState('');
@@ -162,6 +178,8 @@ export default function App() {
       }
       if (e.key === 'Escape') {
         setSettingsOpen(false);
+        setMobileMoreOpen(false);
+        setMobileSearchOpen(false);
       }
     };
     window.addEventListener('keydown', handleKeyDown);
@@ -198,6 +216,7 @@ export default function App() {
     setTitleDraft(activePage?.title ?? '');
     setSummaryDraft(activePage?.summary ?? '');
     setShowBacklinks(false);
+    setMobilePageMetaOpen(false);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activePage?.id]);
 
@@ -475,9 +494,35 @@ export default function App() {
 
   const isPageView = (activeView === 'page' && Boolean(activePage)) || activeView === 'whiteboard';
 
+  const activeGoogleDocUrl = useMemo(() => {
+    if (!activePage || !Array.isArray(activePage.content)) return null;
+    const found = activePage.content.find(
+      (b) => b && typeof b === 'object' && b.type === 'googleDoc' && b.props?.docId
+    );
+    if (!found) return null;
+    return String(
+      found.props.url ||
+        `https://docs.google.com/document/d/${found.props.docId}/edit`
+    );
+  }, [activePage]);
+
   return (
-    <div className="app-layout">
-      {sidebarOpen && (
+    <div className={`app-layout ${isMobile ? 'is-mobile-shell' : ''}`}>
+      {isMobile && (
+        <MobileTopBar
+          activeView={activeView}
+          activePageTitle={activePage?.title}
+          theme={theme}
+          syncState={syncStatus.state}
+          hasCloudUser={Boolean(cloudUser)}
+          onToggleTheme={() => setTheme(theme === 'dark' ? 'light' : 'dark')}
+          onOpenSearch={() => setMobileSearchOpen(true)}
+          onOpenSettings={() => setSettingsOpen(true)}
+          onBackFromPage={() => setMobileMoreOpen(true)}
+        />
+      )}
+
+      {!isMobile && sidebarOpen && (
         <aside className="sidebar">
           {/* Lỗ gáy sổ trang trí giống phong cách sổ tay */}
           <div className="sidebar-binder-dots" aria-hidden="true">
@@ -740,7 +785,7 @@ export default function App() {
       )}
 
       <main className={`main-content ${isPageView ? 'page-view-mode' : ''}`}>
-        {!sidebarOpen && (
+        {!isMobile && !sidebarOpen && (
           <button
             className="floating-open-btn"
             onClick={() => setSidebarOpen(true)}
@@ -820,6 +865,35 @@ export default function App() {
                   placeholder="Tiêu đề trang..."
                 />
 
+                {isMobile && (
+                  <div className="mobile-page-quick-bar">
+                    <button
+                      type="button"
+                      className={`mobile-page-meta-toggle ${
+                        mobilePageMetaOpen ? 'active' : ''
+                      }`}
+                      onClick={() => setMobilePageMetaOpen((v) => !v)}
+                    >
+                      <Info size={13} />
+                      <span>
+                        Thông tin &amp; Backlinks ({activePageBacklinks.length})
+                      </span>
+                    </button>
+                    {activeGoogleDocUrl && (
+                      <a
+                        href={activeGoogleDocUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="mobile-open-gdocs-btn"
+                      >
+                        <ExternalLink size={13} /> Mở app Docs
+                      </a>
+                    )}
+                  </div>
+                )}
+
+                {(!isMobile || mobilePageMetaOpen) && (
+                <>
                 <div className="tags-bar">
                   <Tag size={14} className="tag-icon" />
                   {(activePage.tags || []).map((tag) => (
@@ -950,6 +1024,8 @@ export default function App() {
                     )}
                   </div>
                 )}
+                </>
+                )}
               </div>
 
               <Editor
@@ -979,7 +1055,59 @@ export default function App() {
         )}
       </main>
       <FloatingFocusBar theme={theme} />
-      <QuickCaptureModal isOpen={quickCaptureOpen} onClose={() => setQuickCaptureOpen(false)} />
+      <QuickCaptureModal
+        isOpen={quickCaptureOpen}
+        onClose={() => setQuickCaptureOpen(false)}
+        onQuickJournal={isMobile ? () => setActiveView('journal') : undefined}
+        onQuickNewPage={isMobile ? () => void createPage(null) : undefined}
+      />
+
+      {isMobile && (
+        <>
+          <MobileBottomNav
+            activeView={activeView}
+            moreOpen={mobileMoreOpen}
+            onNavigate={(view) => {
+              setMobileMoreOpen(false);
+              setActiveView(view);
+            }}
+            onOpenQuickCapture={() => {
+              setMobileMoreOpen(false);
+              setQuickCaptureOpen(true);
+            }}
+            onToggleMore={() => setMobileMoreOpen((v) => !v)}
+          />
+
+          <MobileMoreSheet
+            isOpen={mobileMoreOpen}
+            activeView={activeView}
+            activePageId={activeId}
+            pages={pages ?? []}
+            onClose={() => setMobileMoreOpen(false)}
+            onNavigate={(view) => setActiveView(view)}
+            onOpenPage={(pageId) => {
+              setActiveId(pageId);
+              setActiveView('page');
+            }}
+            onCreatePage={() => void createPage(null)}
+            onDeletePage={(e, id) => void deletePage(e, id)}
+            onOpenFocus={() => setDockOpen(true)}
+          />
+
+          <MobileSearchSheet
+            isOpen={mobileSearchOpen}
+            pages={pages ?? []}
+            tasks={tasks}
+            people={people}
+            onClose={() => setMobileSearchOpen(false)}
+            onOpenPage={(pageId) => {
+              setActiveId(pageId);
+              setActiveView('page');
+            }}
+            onNavigate={(view) => setActiveView(view)}
+          />
+        </>
+      )}
 
       {settingsOpen && (
         <div

@@ -20,6 +20,7 @@ import {
   type HabitType,
   type Goal,
 } from '../db';
+import { useIsMobile } from '../hooks/useIsMobile';
 
 function getLast7Days(): { key: string; label: string }[] {
   const result: { key: string; label: string }[] = [];
@@ -75,6 +76,7 @@ const GOAL_CATEGORIES = ['Tiếng Anh', 'Sức khỏe', 'Học tập', 'Kỹ nă
 const AREA_COLORS = ['#3b82f6', '#8b5cf6', '#10b981', '#e46548', '#d97706', '#ec4899'];
 
 export function PlannerView() {
+  const isMobile = useIsMobile();
   const todayKey = getTodayKey();
   const areas = useLiveQuery(() => db.lifeAreas.toArray()) ?? [];
   const habits = useLiveQuery(() => db.habits.toArray()) ?? [];
@@ -450,6 +452,66 @@ export function PlannerView() {
           <p className="muted-hint">
             Chưa có thói quen xây dựng nào trong bộ lọc này.
           </p>
+        ) : isMobile ? (
+          <div className="mobile-habits-stack">
+            {buildHabits.map((h) => {
+              const dates = Array.isArray(h.completedDates) ? h.completedDates : [];
+              const streak = calculateStreak(dates);
+              const area = h.areaId ? areaMap.get(h.areaId) : null;
+              const goal = h.goalId ? goalMap.get(h.goalId) : null;
+              return (
+                <div key={`mh-${h.id}`} className="mobile-habit-card">
+                  <div className="mobile-habit-card-top">
+                    <div style={{ minWidth: 0, flex: 1 }}>
+                      <div className="habit-name-cell">
+                        <strong>{h.name}</strong>
+                        <span className="habit-cat-badge">{h.category}</span>
+                      </div>
+                      {(area || goal) && (
+                        <div className="habit-links-sub">
+                          {area && (
+                            <span style={{ color: area.color }}>
+                              {area.icon} {area.name}
+                            </span>
+                          )}
+                          {goal && <span>🎯 {goal.title}</span>}
+                        </div>
+                      )}
+                    </div>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                      <span className="streak-pill">🔥 {streak}</span>
+                      <button
+                        type="button"
+                        className="todo-del-btn"
+                        onClick={() => void deleteHabit(h.id)}
+                        title="Xóa thói quen"
+                      >
+                        <Trash2 size={14} />
+                      </button>
+                    </div>
+                  </div>
+                  <div className="mobile-habit-days-row">
+                    {last7Days.map((d) => {
+                      const checked = dates.includes(d.key);
+                      return (
+                        <button
+                          key={`mhd-${h.id}-${d.key}`}
+                          type="button"
+                          className={`mobile-habit-day-btn ${checked ? 'checked' : ''}`}
+                          onClick={() => void toggleHabitDate(h, d.key)}
+                        >
+                          <span className="mobile-habit-day-lbl">{d.label.slice(0, 2)}</span>
+                          <span className="mobile-habit-day-circle">
+                            {checked ? <Check size={13} strokeWidth={3} /> : ''}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
         ) : (
           <div className="habit-table-wrap">
             <table className="habit-table">

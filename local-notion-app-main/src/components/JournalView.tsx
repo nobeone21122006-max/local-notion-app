@@ -39,6 +39,7 @@ import {
 } from '../utils/privacyCrypto';
 import { WikiLinksBar } from './WikiLinksBar';
 import { buildAllLinkTargets, type LinkTarget } from '../utils/backlinks';
+import { useIsMobile } from '../hooks/useIsMobile';
 
 const SCALE_5 = [1, 2, 3, 4, 5];
 
@@ -73,6 +74,7 @@ export function JournalView({
     [allPages, allPeople, allGoals, allBoards]
   );
 
+  const isMobile = useIsMobile();
   const todayKey = getTodayKey();
   const [selectedDate, setSelectedDate] = useState<string>(todayKey);
   const [inboxInput, setInboxInput] = useState('');
@@ -410,7 +412,45 @@ export function JournalView({
 
   return (
     <div className="journal-layout">
-      {/* Cột trái: Timeline các ngày đã viết */}
+      {/* Dải ngày cuộn ngang trên iPhone (thay cột danh sách bên trái) */}
+      {isMobile ? (
+        <div className="mobile-journal-ribbon-wrap">
+          <button
+            type="button"
+            className="btn-next-pill mobile-journal-today-btn"
+            onClick={() => void openOrCreateToday()}
+          >
+            <Plus size={14} /> Hôm nay
+          </button>
+          <div className="mobile-journal-ribbon">
+            {entries && entries.length > 0 ? (
+              entries.map((entry) => {
+                const moodInfo = MOOD_META[entry.mood] || MOOD_META.neutral;
+                const shortLabel = entry.date.slice(5).split('-').reverse().join('/');
+                return (
+                  <button
+                    key={`mj-${entry.id}`}
+                    type="button"
+                    className={`mobile-journal-pill ${
+                      entry.date === selectedDate ? 'active' : ''
+                    }`}
+                    onClick={() => setSelectedDate(entry.date)}
+                  >
+                    <span>{moodInfo.emoji}</span>
+                    <span>{entry.date === todayKey ? 'Hôm nay' : shortLabel}</span>
+                    {entry.isLocked && <Lock size={11} />}
+                  </button>
+                );
+              })
+            ) : (
+              <span className="muted-hint" style={{ fontSize: 12.5 }}>
+                Bấm + Hôm nay để viết bài đầu tiên
+              </span>
+            )}
+          </div>
+        </div>
+      ) : (
+      /* Cột trái: Timeline các ngày đã viết (Desktop) */
       <div className="journal-timeline">
         <div className="journal-timeline-header">
           <h2>
@@ -475,6 +515,7 @@ export function JournalView({
           )}
         </div>
       </div>
+      )}
 
       {/* Cột phải: Trình viết nhật ký nâng cao */}
       <div className="journal-editor-area">

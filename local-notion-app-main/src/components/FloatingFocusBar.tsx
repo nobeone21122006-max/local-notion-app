@@ -27,6 +27,7 @@ import {
   AMBIENT_SOUNDS,
   type AmbientSoundType,
 } from '../utils/ambientAudio';
+import { useIsMobile } from '../hooks/useIsMobile';
 
 interface DocumentPiPApi {
   requestWindow: (options?: { width?: number; height?: number }) => Promise<Window>;
@@ -259,6 +260,7 @@ function FloatingHudContent({
 }
 
 export function FloatingFocusBar({ theme }: { theme: 'light' | 'dark' }) {
+  const isMobile = useIsMobile();
   const {
     mode,
     phase,
@@ -537,6 +539,201 @@ export function FloatingFocusBar({ theme }: { theme: 'light' | 'dark' }) {
       }
     }, 150);
   };
+
+  if (isMobile) {
+    const showMiniBar = isRunning || (mode === 'stopwatch' && displaySeconds > 0);
+    return (
+      <>
+        {showMiniBar && !dockOpen && (
+          <div
+            className="mobile-mini-focus-bar"
+            onClick={() => setDockOpen(true)}
+          >
+            <div className="mobile-mini-focus-progress">
+              <div
+                style={{ width: `${Math.round(progressRatio * 100)}%` }}
+              />
+            </div>
+            <div className="mobile-mini-focus-left">
+              <span className={`mobile-mini-dot ${isRunning ? 'live' : ''}`} />
+              <strong className="mobile-mini-clock">
+                {formatClock(displaySeconds)}
+              </strong>
+              <span className="mobile-mini-title">
+                {taskTitle || 'Đang tập trung'}
+              </span>
+            </div>
+            <div
+              className="mobile-mini-focus-actions"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <button
+                type="button"
+                className="mobile-mini-btn"
+                onClick={toggleRun}
+                aria-label={isRunning ? 'Tạm dừng' : 'Tiếp tục'}
+              >
+                {isRunning ? <Pause size={15} /> : <Play size={15} />}
+              </button>
+              <button
+                type="button"
+                className="mobile-mini-btn"
+                onClick={resetTimer}
+                aria-label="Đặt lại"
+              >
+                <X size={15} />
+              </button>
+            </div>
+          </div>
+        )}
+
+        {dockOpen && (
+          <div
+            className="mobile-sheet-backdrop"
+            style={{ zIndex: 9920 }}
+            onClick={() => setDockOpen(false)}
+          >
+            <div
+              className="mobile-sheet-panel mobile-focus-sheet"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="mobile-sheet-handle" />
+              <div className="mobile-sheet-header">
+                <div className="focus-dock-title">
+                  <Timer size={16} />
+                  <span>Focus Timer</span>
+                  <span className="focus-today-chip">{todayMinutes}p hôm nay</span>
+                </div>
+                <button
+                  type="button"
+                  className="mobile-top-icon-btn"
+                  onClick={() => setDockOpen(false)}
+                >
+                  <X size={18} />
+                </button>
+              </div>
+
+              <div className="mobile-sheet-body" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+                <input
+                  type="text"
+                  className="focus-task-input"
+                  value={taskTitle}
+                  onChange={(e) => setTaskTitle(e.target.value)}
+                  placeholder="Bạn đang tập trung làm gì?"
+                />
+
+                <div className="focus-mode-row">
+                  {(Object.keys(FOCUS_PRESETS) as FocusMode[]).map((m) => (
+                    <button
+                      key={m}
+                      type="button"
+                      className={`focus-mode-btn ${mode === m ? 'active' : ''}`}
+                      onClick={() => setMode(m)}
+                    >
+                      {FOCUS_PRESETS[m].shortLabel}
+                    </button>
+                  ))}
+                </div>
+
+                {mode !== 'stopwatch' && (
+                  <div className="focus-phase-tabs">
+                    <button
+                      type="button"
+                      className={phase === 'focus' ? 'active' : ''}
+                      onClick={() => switchPhase('focus')}
+                    >
+                      Tập trung ({FOCUS_PRESETS[mode].focusMin}p)
+                    </button>
+                    <button
+                      type="button"
+                      className={phase === 'break' ? 'active' : ''}
+                      onClick={() => switchPhase('break')}
+                    >
+                      Nghỉ ({FOCUS_PRESETS[mode].breakMin}p)
+                    </button>
+                  </div>
+                )}
+
+                <div className="focus-clock-display" style={{ fontSize: 54 }}>
+                  {formatClock(displaySeconds)}
+                </div>
+
+                <div className="focus-progress-track">
+                  <div
+                    className="focus-progress-fill"
+                    style={{ width: `${Math.round(progressRatio * 100)}%` }}
+                  />
+                </div>
+
+                <div className="focus-action-row">
+                  <button
+                    type="button"
+                    className={`btn-next-pill focus-start-btn ${isRunning ? 'running' : ''}`}
+                    style={{ minHeight: 44 }}
+                    onClick={toggleRun}
+                  >
+                    {isRunning ? <Pause size={16} /> : <Play size={16} />}
+                    <span>{isRunning ? 'Tạm dừng' : 'Bắt đầu'}</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    className="focus-square-btn"
+                    style={{ width: 44, height: 44 }}
+                    onClick={resetTimer}
+                    title="Đặt lại đồng hồ"
+                  >
+                    <RotateCcw size={16} />
+                  </button>
+
+                  <button
+                    type="button"
+                    className="focus-square-btn"
+                    style={{ width: 44, height: 44 }}
+                    onClick={() => void finishAndLogSession()}
+                    title="Hoàn thành & lưu phút đã học"
+                  >
+                    <Check size={16} />
+                  </button>
+                </div>
+
+                <div className="focus-sound-box">
+                  <div className="focus-sound-top">
+                    <span className="focus-sound-label">
+                      {sound === 'off' ? <VolumeX size={14} /> : <Volume2 size={14} />}
+                      Âm thanh nền offline
+                    </span>
+                    <select
+                      className="focus-sound-select"
+                      value={sound}
+                      onChange={(e) => setSound(e.target.value as AmbientSoundType)}
+                    >
+                      {AMBIENT_SOUNDS.map((s) => (
+                        <option key={s.id} value={s.id}>
+                          {s.label}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  {sound !== 'off' && (
+                    <input
+                      type="range"
+                      min={0}
+                      max={1}
+                      step={0.05}
+                      value={volume}
+                      onChange={(e) => setVolume(Number(e.target.value))}
+                      className="focus-volume-slider"
+                    />
+                  )}
+                </div>
+              </div>
+            </div>
+          </div>
+        )}
+      </>
+    );
+  }
 
   return (
     <>

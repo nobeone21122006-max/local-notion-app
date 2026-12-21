@@ -24,6 +24,7 @@ import {
   type TodoItem,
 } from '../db';
 import { useFocus } from '../contexts/FocusContext';
+import { useIsMobile } from '../hooks/useIsMobile';
 
 type CalViewMode = 'month' | 'week' | 'day';
 
@@ -58,6 +59,7 @@ function formatDateKey(year: number, month: number, day: number) {
 
 export function CalendarView() {
   const { startTaskFocus } = useFocus();
+  const isMobile = useIsMobile();
   const events = useLiveQuery(() => db.events.toArray()) ?? [];
   const journals = useLiveQuery(() => db.journals.toArray()) ?? [];
   const countdowns = useLiveQuery(() => db.countdowns.toArray()) ?? [];
@@ -101,6 +103,7 @@ export function CalendarView() {
   const [viewMode, setViewMode] = useState<CalViewMode>('month');
   const [anchorDate, setAnchorDate] = useState<Date>(() => new Date());
   const [dragTargetKey, setDragTargetKey] = useState<string | null>(null);
+  const [mobileAgendaDate, setMobileAgendaDate] = useState<string>(() => formatDateToKey(new Date()));
 
   // State Modal sự kiện
   const [modalOpen, setModalOpen] = useState(false);
@@ -418,7 +421,159 @@ export function CalendarView() {
       </div>
 
       {/* ==================== CHẾ ĐỘ THÁNG ==================== */}
-      {viewMode === 'month' && (
+      {viewMode === 'month' && isMobile && (
+        <div className="mobile-cal-month-wrap">
+          <div className="mobile-cal-grid">
+            {['T2', 'T3', 'T4', 'T5', 'T6', 'T7', 'CN'].map((w) => (
+              <div key={w} className="mobile-cal-weekday">
+                {w}
+              </div>
+            ))}
+            {calendarDays.map((cell) => {
+              const hasEvent = (eventsByDate[cell.dateKey] || []).length > 0;
+              const hasCountdown = (countdownsByDate[cell.dateKey] || []).length > 0;
+              const hasTask = (tasksByDate[cell.dateKey] || []).length > 0;
+              const isToday = cell.dateKey === todayKey;
+              const isSelected = cell.dateKey === mobileAgendaDate;
+              return (
+                <button
+                  key={`mc-${cell.dateKey}`}
+                  type="button"
+                  className={`mobile-cal-cell ${
+                    !cell.isCurrentMonth ? 'other-month' : ''
+                  } ${isToday ? 'is-today' : ''} ${
+                    isSelected ? 'is-selected' : ''
+                  }`}
+                  onClick={() => setMobileAgendaDate(cell.dateKey)}
+                >
+                  <span className="mobile-cal-num">{cell.dayNumber}</span>
+                  <span className="mobile-cal-dots">
+                    {hasCountdown && <i className="dot-coral" />}
+                    {hasTask && <i className="dot-blue" />}
+                    {hasEvent && <i className="dot-amber" />}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+
+          {/* Danh sách chi tiết ngày đang chọn (kiểu Apple Calendar / TickTick) */}
+          <div className="mobile-cal-agenda">
+            <div className="mobile-cal-agenda-header">
+              <div>
+                <strong>Ngày {mobileAgendaDate}</strong>
+                {moodByDate[mobileAgendaDate] && (
+                  <span style={{ marginLeft: 6 }}>
+                    {moodByDate[mobileAgendaDate]}
+                  </span>
+                )}
+              </div>
+              <button
+                type="button"
+                className="btn-next-pill"
+                style={{ padding: '6px 12px', fontSize: 12 }}
+                onClick={() => openCreateModal(mobileAgendaDate)}
+              >
+                <Plus size={13} /> Thêm sự kiện
+              </button>
+            </div>
+
+            {(countdownsByDate[mobileAgendaDate] || []).map((cd) => (
+              <div key={`macd-${cd.id}`} className="mobile-agenda-card countdown">
+                <Hourglass size={14} color="#c2410c" />
+                <strong>{cd.title}</strong>
+              </div>
+            ))}
+
+            {(tasksByDate[mobileAgendaDate] || []).map((t) => (
+              <div
+                key={`mat-${t.id}`}
+                className={`mobile-agenda-card task ${
+                  t.status === 'done' ? 'done' : ''
+                }`}
+              >
+                <button
+                  type="button"
+                  className={`habit-check-btn ${
+                    t.status === 'done' ? 'checked' : ''
+                  }`}
+                  onClick={() => void toggleTaskDone(t)}
+                >
+                  {t.status === 'done' && <Check size={12} />}
+                </button>
+                <div style={{ flex: 1, minWidth: 0 }}>
+                  <div className={t.status === 'done' ? 'todo-done' : ''}>
+                    <strong>{t.title}</strong>
+                  </div>
+                  <div className="muted-hint" style={{ fontSize: 11.5 }}>
+                    {t.startTime ? `Khung ${t.startTime} · ` : ''}
+                    {t.durationMin || 30} phút
+                  </div>
+                </div>
+                {t.status !== 'done' && (
+                  <button
+                    type="button"
+                    className="plan-focus-btn"
+                    onClick={() =>
+                      startTaskFocus(t.title, {
+                        taskId: t.id,
+                        areaId: t.areaId,
+                        goalId: t.goalId,
+                      })
+                    }
+                  >
+                    <Play size={11} /> Focus
+                  </button>
+                )}
+              </div>
+            ))}
+
+            {(eventsByDate[mobileAgendaDate] || []).map((ev) => {
+              const evTodos = ev.todos || [];
+              const doneCnt = evTodos.filter((x) => x.done).length;
+              return (
+                <div
+                  key={`maev-${ev.id}`}
+                  className="mobile-agenda-card event"
+                  onClick={(e) => openEditModal(e, ev)}
+                >
+                  <div style={{ flex: 1, minWidth: 0 }}>
+                    <strong>📅 {ev.title}</strong>
+                    {ev.tags && ev.tags.length > 0 && (
+                      <div className="notion-card-tags" style={{ marginTop: 4 }}>
+                        {ev.tags.map((tag) => (
+                          <span
+                            key={tag}
+                            className="notion-tag"
+                            style={getTagStyle(tag)}
+                          >
+                            {tag}
+                          </span>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                  {evTodos.length > 0 && (
+                    <span className="card-todo-badge">
+                      <CheckSquare size={11} /> {doneCnt}/{evTodos.length}
+                    </span>
+                  )}
+                </div>
+              );
+            })}
+
+            {(countdownsByDate[mobileAgendaDate] || []).length === 0 &&
+              (tasksByDate[mobileAgendaDate] || []).length === 0 &&
+              (eventsByDate[mobileAgendaDate] || []).length === 0 && (
+                <p className="muted-hint" style={{ fontSize: 13, padding: '10px 2px' }}>
+                  Chưa có lịch trình, công việc hay mốc đếm ngược nào trong ngày này.
+                </p>
+              )}
+          </div>
+        </div>
+      )}
+
+      {viewMode === 'month' && !isMobile && (
         <div className="calendar-grid">
           {WEEKDAYS.map((day) => (
             <div key={day} className="calendar-weekday">
