@@ -22,6 +22,8 @@ import {
   Cake,
   BarChart3,
   Palette,
+  Star,
+  RefreshCw,
 } from 'lucide-react';
 import {
   db,
@@ -38,6 +40,7 @@ import { CountdownWidget } from './CountdownWidget';
 import { useFocus } from '../contexts/FocusContext';
 import { daysSinceLastContact, daysUntilNextBirthday } from './CrmView';
 import { WikiLinksBar } from './WikiLinksBar';
+import { getRuleCategoryMeta } from './ProfileIdentityTab';
 import type { LinkTarget } from '../utils/backlinks';
 
 interface DashboardProps {
@@ -90,6 +93,8 @@ export function DashboardView({ onNavigate, onCreatePage, onJumpTarget, onCreate
   const allEventsCount = useLiveQuery(() => db.events.count()) ?? 0;
   const habits = useLiveQuery(() => db.habits.toArray()) ?? [];
   const people = useLiveQuery(() => db.people.toArray()) ?? [];
+  const userProfile = useLiveQuery(() => db.userProfile.get('main'));
+  const [ruleIdx, setRuleIdx] = useState(0);
   const todayTasks =
     useLiveQuery(
       () => db.tasks.where('date').equals(todayKey).toArray(),
@@ -218,6 +223,13 @@ export function DashboardView({ onNavigate, onCreatePage, onJumpTarget, onCreate
   ).length;
 
   // Gộp Công việc hôm nay (Must/Should/Want), Lịch hôm nay và Thói quen vào "Kế hoạch hôm nay"
+  const pinnedRules = useMemo(
+    () => (userProfile?.rules || []).filter((r) => r.pinned),
+    [userProfile]
+  );
+  const currentPinnedRule =
+    pinnedRules.length > 0 ? pinnedRules[ruleIdx % pinnedRules.length] : null;
+
   // Nhắc nhanh từ Personal CRM (sinh nhật trong 7 ngày hoặc quá hạn hỏi thăm)
   const crmHighlights = useMemo(() => {
     const birthdays = people
@@ -361,9 +373,51 @@ export function DashboardView({ onNavigate, onCreatePage, onJumpTarget, onCreate
           </div>
 
           <div className="dash-mascot-badge" aria-hidden="true" title="Cùng giữ nhịp mỗi ngày!">
-            🦝
+            {userProfile?.avatarEmoji || '🦝'}
           </div>
         </div>
+
+        {/* Nguyên tắc cốt lõi đã ghim từ Hồ sơ (hoặc Châm ngôn sống) */}
+        {currentPinnedRule ? (
+          <div className="dash-principle-strip">
+            <div
+              className="dash-principle-left"
+              onClick={() => onNavigate('profile')}
+              title="Bấm để mở Bộ Quy tắc trong Hồ sơ"
+            >
+              <span className="dash-principle-badge">
+                <Star size={11} fill="currentColor" />{' '}
+                {getRuleCategoryMeta(currentPinnedRule.category).icon}{' '}
+                {getRuleCategoryMeta(currentPinnedRule.category).label}
+              </span>
+              <span className="dash-principle-text">
+                {currentPinnedRule.text}
+              </span>
+            </div>
+            {pinnedRules.length > 1 && (
+              <button
+                type="button"
+                className="dash-principle-next"
+                onClick={() => setRuleIdx((i) => (i + 1) % pinnedRules.length)}
+                title="Đổi sang quy tắc ghim tiếp theo"
+              >
+                <RefreshCw size={12} />
+                <span>
+                  {(ruleIdx % pinnedRules.length) + 1}/{pinnedRules.length}
+                </span>
+              </button>
+            )}
+          </div>
+        ) : userProfile?.motto ? (
+          <div
+            className="dash-principle-strip motto-only"
+            onClick={() => onNavigate('profile')}
+          >
+            <span className="dash-principle-text">
+              ✦ “{userProfile.motto}”
+            </span>
+          </div>
+        ) : null}
 
         {/* Thanh lịch ngày + chuỗi điểm danh 7 ngày */}
         <div className="dash-streak-bar">

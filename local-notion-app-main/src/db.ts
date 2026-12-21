@@ -240,6 +240,55 @@ export interface PersonContact {
   updatedAt: number;
 }
 
+
+// --- HỒ SƠ DANH TÍNH & BỘ QUY TẮC CÁ NHÂN ---
+export interface ProfileLink {
+  id: string;
+  label: string;
+  url: string;
+}
+
+export interface PersonalRule {
+  id: string;
+  category: string; // 'life' | 'study' | 'health' | 'anti' | tên nhóm tự tạo
+  text: string;
+  reason?: string;
+  pinned?: boolean;
+  createdAt: number;
+}
+
+export interface UserProfile {
+  id: string; // 'main'
+  fullName: string;
+  nickname: string;
+  avatarEmoji: string;
+  avatarUrl?: string;
+  motto: string;
+  bio: string;
+  school: string;
+  major: string;
+  className: string;
+  studentId: string;
+  birthday: string;
+  hometown: string;
+  location: string;
+  links: ProfileLink[];
+  nowItems: string[];
+  hobbies: string[];
+  rechargeWays: string[];
+  skills: string[];
+  rules: PersonalRule[];
+  customRuleCategories: string[];
+  updatedAt: number;
+}
+
+export const DEFAULT_RULE_CATEGORIES = [
+  { id: 'life', label: 'Quy tắc sống', icon: '🧭', color: '#2563eb' },
+  { id: 'study', label: 'Quy tắc học & Deep Work', icon: '📚', color: '#7c3aed' },
+  { id: 'health', label: 'Sức khỏe & Năng lượng', icon: '💪', color: '#059669' },
+  { id: 'anti', label: 'Danh sách "Nói KHÔNG"', icon: '🚫', color: '#dc2626' },
+] as const;
+
 export const MOOD_META: Record<MoodType, { emoji: string; label: string }> = {
   focused: { emoji: '🔥', label: 'Tập trung' },
   great: { emoji: '😄', label: 'Tốt' },
@@ -333,6 +382,7 @@ const db = new Dexie('LocalNotionDB') as Dexie & {
   tasks: EntityTable<TaskItem, 'id'>;
   people: EntityTable<PersonContact, 'id'>;
   whiteboards: EntityTable<WhiteboardMeta, 'id'>;
+  userProfile: EntityTable<UserProfile, 'id'>;
 };
 
 db.version(1).stores({
@@ -525,6 +575,26 @@ db.version(11)
       });
   });
 
+db.version(12).stores({
+  pages: '++id, title, parentId, isPinned, *tags, entityType, areaId, updatedAt',
+  events: '++id, date, title, *tags',
+  journals: '++id, &date, mood, updatedAt',
+  habits: '++id, name, category, type, areaId, goalId',
+  goals: '++id, title, category, areaId, updatedAt',
+  quickNotes: '++id, createdAt',
+  courses: '++id, semester, name, status',
+  achievements: '++id, type, title, createdAt',
+  vaultConfig: 'id',
+  vaultItems: '++id, updatedAt',
+  countdowns: '++id, targetDate, updatedAt',
+  focusSessions: '++id, startedAt, mode, completed, taskId, areaId, goalId',
+  lifeAreas: '++id, name, createdAt',
+  tasks: '++id, date, status, priority, eisenhower, areaId, goalId, githubIssueId, updatedAt',
+  people: '++id, name, relation, birthday, lastContactAt, updatedAt',
+  whiteboards: '++id, title, areaId, updatedAt',
+  userProfile: 'id',
+});
+
 const DEFAULT_LIFE_AREAS: Array<Omit<LifeArea, 'id' | 'createdAt'>> = [
   { name: 'Đại học & GPA', color: '#3b82f6', icon: '🎓' },
   { name: 'Code & Kỹ năng', color: '#8b5cf6', icon: '💻' },
@@ -610,6 +680,7 @@ async function buildFullBackupPayload() {
     tasks,
     people,
     whiteboards,
+    userProfile,
   ] = await Promise.all([
     db.pages.toArray(),
     db.events.toArray(),
@@ -627,6 +698,7 @@ async function buildFullBackupPayload() {
     db.tasks.toArray(),
     db.people.toArray(),
     db.whiteboards.toArray(),
+    db.userProfile.toArray(),
   ]);
   return {
     pages,
@@ -645,6 +717,7 @@ async function buildFullBackupPayload() {
     tasks,
     people,
     whiteboards,
+    userProfile,
   };
 }
 
@@ -730,6 +803,7 @@ export async function importDatabase(file: File) {
   const tasks: TaskItem[] = Array.isArray(parsed?.tasks) ? parsed.tasks : [];
   const people: PersonContact[] = Array.isArray(parsed?.people) ? parsed.people : [];
   const whiteboards: WhiteboardMeta[] = Array.isArray(parsed?.whiteboards) ? parsed.whiteboards : [];
+  const userProfile: UserProfile[] = Array.isArray(parsed?.userProfile) ? parsed.userProfile : [];
 
   await db.transaction(
     'rw',
@@ -750,6 +824,7 @@ export async function importDatabase(file: File) {
       db.tasks,
       db.people,
       db.whiteboards,
+      db.userProfile,
     ],
     async () => {
       for (const page of pages) {
@@ -946,6 +1021,16 @@ export async function importDatabase(file: File) {
             driveFileId: rest.driveFileId,
             elementCount: rest.elementCount ?? 0,
             updatedAt: rest.updatedAt || Date.now(),
+          });
+        }
+      }
+      if (userProfile.length > 0) {
+        const existingProfile = await db.userProfile.get('main');
+        if (!existingProfile) {
+          await db.userProfile.put({
+            ...userProfile[0],
+            id: 'main',
+            updatedAt: userProfile[0].updatedAt || Date.now(),
           });
         }
       }

@@ -1,0 +1,543 @@
+/* ================= HỒ SƠ DANH TÍNH, BENTO & BỘ QUY TẮC CÁ NHÂN ================= */
+
+.profile-identity-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+
+/* --- Khối 1: Identity Hero --- */
+.identity-hero-card {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.identity-hero-top {
+  display: flex;
+  align-items: flex-start;
+  gap: 16px;
+  flex-wrap: wrap;
+}
+
+.identity-avatar-box {
+  width: 72px;
+  height: 72px;
+  border-radius: 22px;
+  background: linear-gradient(135deg, #fde2d8, #fef3c7);
+  border: 2px solid var(--border-strong);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  flex-shrink: 0;
+}
+
+.identity-avatar-img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.identity-avatar-fallback {
+  font-size: 30px;
+  font-weight: 800;
+  color: var(--accent);
+}
+
+.identity-hero-main {
+  flex: 1;
+  min-width: 220px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.identity-name-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.identity-name-row h2 {
+  font-size: 22px;
+  font-weight: 800;
+  margin: 0;
+}
+
+.identity-nick-badge {
+  font-size: 12px;
+  font-weight: 700;
+  padding: 2px 9px;
+  border-radius: 999px;
+  background: var(--hover);
+  color: var(--text-muted);
+}
+
+.identity-motto {
+  font-size: 14px;
+  font-style: italic;
+  font-weight: 600;
+  color: var(--accent-coral);
+  margin: 0;
+}
+
+.identity-bio {
+  font-size: 13.5px;
+  line-height: 1.55;
+  color: var(--text);
+  margin: 2px 0 0;
+  white-space: pre-wrap;
+}
+
+.identity-hero-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.identity-meta-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(210px, 1fr));
+  gap: 10px;
+  padding-top: 12px;
+  border-top: 1px dashed var(--border);
+}
+
+.identity-meta-item {
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 13px;
+  padding: 9px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.identity-meta-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--text-muted);
+}
+
+.identity-meta-val {
+  font-size: 13.5px;
+  font-weight: 700;
+  color: var(--text);
+}
+
+.identity-empty-prompt {
+  padding: 12px 14px;
+  border-radius: 13px;
+  border: 1px dashed var(--border-strong);
+  background: var(--bg);
+  font-size: 13px;
+  color: var(--text-muted);
+}
+
+.identity-links-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.identity-link-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 11px;
+  border-radius: 999px;
+  border: 1px solid var(--border-strong);
+  background: var(--bg);
+  color: var(--text);
+  font-size: 12px;
+  font-weight: 700;
+  text-decoration: none;
+  transition: all 0.14s ease;
+}
+
+.identity-link-pill:hover {
+  border-color: var(--accent);
+  background: var(--hover);
+}
+
+.identity-link-pill.editable button {
+  border: none;
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+  display: inline-flex;
+  padding: 0;
+}
+
+.identity-edit-form {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.identity-form-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.identity-link-add-row {
+  display: grid;
+  grid-template-columns: 160px 1fr auto;
+  gap: 8px;
+}
+
+/* --- Khối 2: Lưới Bento 3 thẻ --- */
+.identity-bento-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 16px;
+}
+
+.bento-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.bento-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.bento-card-head h3 {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 15px;
+  font-weight: 800;
+  margin: 0;
+}
+
+.bento-now-list {
+  flex: 1;
+  margin: 0;
+  padding-left: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.bento-now-item {
+  font-size: 13px;
+  line-height: 1.45;
+  color: var(--text);
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.bento-now-item::before {
+  content: '•';
+  color: var(--accent-coral);
+  font-weight: 800;
+  margin-left: -14px;
+  margin-right: 4px;
+}
+
+.bento-now-item > span {
+  flex: 1;
+}
+
+.bento-sub-group {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.bento-sub-label {
+  font-size: 11px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.4px;
+  color: var(--text-muted);
+}
+
+.bento-chips-wrap {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.bento-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 700;
+  border: 1px solid var(--border);
+}
+
+.bento-chip.hobby {
+  background: rgba(219, 39, 119, 0.1);
+  color: #be185d;
+  border-color: rgba(219, 39, 119, 0.25);
+}
+
+.bento-chip.recharge {
+  background: rgba(16, 185, 129, 0.12);
+  color: #047857;
+  border-color: rgba(16, 185, 129, 0.28);
+}
+
+.bento-chip.skill {
+  background: rgba(37, 99, 235, 0.1);
+  color: #1d4ed8;
+  border-color: rgba(37, 99, 235, 0.25);
+}
+
+[data-theme='dark'] .bento-chip.hobby { color: #f472b6; }
+[data-theme='dark'] .bento-chip.recharge { color: #34d399; }
+[data-theme='dark'] .bento-chip.skill { color: #60a5fa; }
+
+.bento-chip button {
+  border: none;
+  background: transparent;
+  color: inherit;
+  opacity: 0.7;
+  cursor: pointer;
+  display: inline-flex;
+  padding: 0;
+}
+
+.bento-chip button:hover {
+  opacity: 1;
+}
+
+.bento-inline-add {
+  display: flex;
+  gap: 6px;
+  margin-top: auto;
+  padding-top: 6px;
+  border-top: 1px dashed var(--border);
+}
+
+/* --- Khối 3: Bộ Quy tắc cá nhân --- */
+.rule-add-card {
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-bottom: 14px;
+}
+
+.rule-add-top,
+.rule-add-bottom {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.rule-cat-select {
+  width: 225px;
+  flex-shrink: 0;
+}
+
+.rule-pin-checkbox {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--text);
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.rules-cards-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.rule-card {
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-left: 4px solid var(--accent);
+  border-radius: 15px;
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.rule-card.is-pinned {
+  background: rgba(228, 101, 72, 0.06);
+  border-color: rgba(228, 101, 72, 0.35);
+}
+
+.rule-card.editing {
+  gap: 8px;
+}
+
+.rule-card-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.rule-cat-badge {
+  font-size: 11px;
+  font-weight: 800;
+}
+
+.rule-card-actions {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.rule-star-btn.pinned {
+  color: #d97706;
+}
+
+.rule-card-text {
+  font-size: 14px;
+  font-weight: 700;
+  line-height: 1.45;
+  color: var(--text);
+  margin: 0;
+}
+
+.rule-card-reason {
+  font-size: 12.5px;
+  line-height: 1.45;
+  color: var(--text-muted);
+  margin: 0;
+}
+
+/* --- Khối 4: Dải Nguyên tắc ghim ngay trên Trang chủ --- */
+.dash-principle-strip {
+  position: relative;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 13px;
+  margin-bottom: 14px;
+  border-radius: 13px;
+  background: rgba(255, 255, 255, 0.65);
+  border: 1px dashed var(--border-strong);
+}
+
+[data-theme='dark'] .dash-principle-strip {
+  background: rgba(35, 31, 26, 0.65);
+}
+
+.dash-principle-strip.motto-only {
+  cursor: pointer;
+}
+
+.dash-principle-left {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  min-width: 0;
+  flex: 1;
+  cursor: pointer;
+}
+
+.dash-principle-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 11px;
+  font-weight: 800;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: rgba(217, 119, 6, 0.14);
+  color: #b45309;
+  flex-shrink: 0;
+}
+
+[data-theme='dark'] .dash-principle-badge {
+  color: #fbbf24;
+}
+
+.dash-principle-text {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text);
+  line-height: 1.4;
+}
+
+.dash-principle-next {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 9px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text-muted);
+  font-size: 11px;
+  font-weight: 700;
+  font-family: inherit;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.dash-principle-next:hover {
+  border-color: var(--accent);
+  color: var(--text);
+}
+
+/* --- Responsive Tablet & iPhone --- */
+@media (max-width: 1050px) {
+  .identity-bento-grid,
+  .identity-form-grid {
+    grid-template-columns: 1fr 1fr;
+  }
+}
+
+@media (max-width: 768px) {
+  .identity-bento-grid,
+  .identity-form-grid,
+  .rules-cards-grid,
+  .identity-link-add-row {
+    grid-template-columns: 1fr;
+  }
+
+  .identity-hero-actions {
+    width: 100%;
+    justify-content: flex-end;
+  }
+
+  .rule-cat-select {
+    width: 100%;
+  }
+
+  .profile-tabs {
+    width: 100%;
+    overflow-x: auto;
+    flex-wrap: nowrap;
+    padding-bottom: 2px;
+  }
+
+  .profile-tabs .profile-tab-btn {
+    flex-shrink: 0;
+  }
+}

@@ -14,8 +14,10 @@ import {
   Check,
   Calculator,
   FileDown,
+  User,
 } from 'lucide-react';
 import { db, type Course, type AchievementType } from '../db';
+import { ProfileIdentityTab } from './ProfileIdentityTab';
 import {
   generateSalt,
   deriveMasterKey,
@@ -59,10 +61,10 @@ interface DecryptedVaultEntry {
   note: string;
 }
 
-type ProfileTab = 'academic' | 'achievements' | 'vault';
+type ProfileTab = 'about' | 'academic' | 'achievements' | 'vault';
 
 export function ProfileView() {
-  const [subTab, setSubTab] = useState<ProfileTab>('academic');
+  const [subTab, setSubTab] = useState<ProfileTab>('about');
 
   const courses = useLiveQuery(() => db.courses.toArray()) ?? [];
   const achievements =
@@ -415,10 +417,16 @@ export function ProfileView() {
         <h1>Hồ sơ cá nhân & Két sắt</h1>
         <div className="profile-tabs">
           <button
+            className={`profile-tab-btn ${subTab === 'about' ? 'active' : ''}`}
+            onClick={() => setSubTab('about')}
+          >
+            <User size={15} /> Giới thiệu &amp; Quy tắc
+          </button>
+          <button
             className={`profile-tab-btn ${subTab === 'academic' ? 'active' : ''}`}
             onClick={() => setSubTab('academic')}
           >
-            <GraduationCap size={15} /> Học tập & GPA
+            <GraduationCap size={15} /> Học tập &amp; GPA
           </button>
           <button
             className={`profile-tab-btn ${subTab === 'achievements' ? 'active' : ''}`}
@@ -434,6 +442,9 @@ export function ProfileView() {
           </button>
         </div>
       </div>
+
+      {/* ===================== TAB 0: GIỚI THIỆU & QUY TẮC ===================== */}
+      {subTab === 'about' && <ProfileIdentityTab />}
 
       {/* ===================== TAB 1: HỌC TẬP & GPA ===================== */}
       {subTab === 'academic' && (
