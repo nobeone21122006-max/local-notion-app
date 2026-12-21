@@ -1,0 +1,19 @@
+{
+  "name": "Local Notion — Long Afternoon",
+  "short_name": "Local Notion",
+  "description": "Không gian học tập, công việc, nhật ký và tri thức cá nhân đồng bộ cục bộ + Cloud.",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#f5f0e4",
+  "theme_color": "#f5f0e4",
+  "icons": [
+    {
+      "src": "icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}
