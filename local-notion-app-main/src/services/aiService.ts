@@ -371,7 +371,9 @@ function mapHttpError(
   if (status === 401 || status === 403 || /API_KEY_INVALID|invalid_api_key/i.test(safeDetail)) {
     return new AiServiceError(
       'INVALID_KEY',
-      `${name}: API key không hợp lệ hoặc không có quyền truy cập. Vui lòng kiểm tra lại trong Cài đặt.`,
+      `${name}: API key không hợp lệ hoặc không có quyền truy cập (${status}${
+        safeDetail ? `: ${safeDetail}` : ''
+      }).`,
       { provider, status, retryable: false }
     );
   }
@@ -643,22 +645,34 @@ async function callGeminiOnce(params: {
     });
     cachedAqEndpoint = firstEndpoint;
     return result;
-  } catch (err) {
+  } catch (firstErr) {
     if (
-      err instanceof AiServiceError &&
-      (err.code === 'INVALID_KEY' ||
-        err.code === 'BAD_REQUEST' ||
-        err.code === 'MODEL_NOT_FOUND' ||
-        err.code === 'CORS_OR_NETWORK')
+      firstErr instanceof AiServiceError &&
+      (firstErr.code === 'INVALID_KEY' ||
+        firstErr.code === 'BAD_REQUEST' ||
+        firstErr.code === 'MODEL_NOT_FOUND' ||
+        firstErr.code === 'CORS_OR_NETWORK')
     ) {
-      const result = await callGeminiAtEndpoint({
-        ...params,
-        endpoint: secondEndpoint,
-      });
-      cachedAqEndpoint = secondEndpoint;
-      return result;
+      try {
+        const result = await callGeminiAtEndpoint({
+          ...params,
+          endpoint: secondEndpoint,
+        });
+        cachedAqEndpoint = secondEndpoint;
+        return result;
+      } catch (secondErr) {
+        const firstMsg =
+          firstErr instanceof Error ? firstErr.message : String(firstErr);
+        const secondMsg =
+          secondErr instanceof Error ? secondErr.message : String(secondErr);
+        throw new AiServiceError(
+          secondErr instanceof AiServiceError ? secondErr.code : firstErr.code,
+          `Key AQ. lỗi ở cả 2 cổng — [${firstEndpoint}]: ${firstMsg} | [${secondEndpoint}]: ${secondMsg}`,
+          { provider: 'gemini', retryable: false }
+        );
+      }
     }
-    throw err;
+    throw firstErr;
   }
 }
 
