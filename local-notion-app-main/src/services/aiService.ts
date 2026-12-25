@@ -1,7 +1,7 @@
 // src/services/aiService.ts
-// Dịch vụ AI đa nhà cung cấp (Gemini Free + Groq Free) với:
+// Dịch vụ AI đa nhà cung cấp (Groq Free + Cloudflare Workers AI Free + Gemini Free) với:
 // - Lưu khóa AES-256-GCM qua Privacy PIN (không lưu trần, không gửi key qua URL query)
-// - Chia task thông minh giữa Gemini và Groq để tối ưu tốc độ & hạn mức token miễn phí
+// - Chia task thông minh & ưu tiên Gemini cuối cùng để tránh quá tải server Gemini
 // - Streaming SSE, Exponential Backoff + Jitter, Circuit Breaker ngắn hạn, Auto-Fallback & Redact secret
 
 import {
@@ -11,7 +11,7 @@ import {
   type AiKeyProvider,
 } from '../utils/privacyCrypto';
 
-export type AiProvider = AiKeyProvider; // 'gemini' | 'groq'
+export type AiProvider = AiKeyProvider; // 'gemini' | 'groq' | 'cloudflare'
 export type AiTaskType = 'chat' | 'journal_reflect' | 'page_assist' | 'quick_summary';
 export type AiRouteChoice = 'auto' | AiProvider;
 
@@ -23,6 +23,9 @@ export interface AiChatMessage {
 export interface AiPreferences {
   geminiModel: string;
   groqModel: string;
+  cloudflareModel: string;
+  cloudflareWorkerUrl: string;
+  cloudflareAccountId: string;
   autoFallback: boolean;
   taskRouting: Record<AiTaskType, AiRouteChoice>;
 }
@@ -74,27 +77,58 @@ export const GROQ_MODEL_PRESETS: AiModelPreset[] = [
   },
 ];
 
+export const CLOUDFLARE_MODEL_PRESETS: AiModelPreset[] = [
+  {
+    id: '@cf/meta/llama-3.3-70b-instruct-fp8-fast',
+    label: 'Llama 3.3 70B FP8 Fast',
+    note: 'Thông minh, chạy FP8 siêu nhanh trên Edge (Free)',
+  },
+  {
+    id: '@cf/meta/llama-3.1-8b-instruct-fast',
+    label: 'Llama 3.1 8B Fast',
+    note: 'Siêu nhẹ, tiết kiệm 10.000 Neurons/ngày (Free)',
+  },
+  {
+    id: '@cf/meta/llama-4-scout-17b-16e-instruct',
+    label: 'Llama 4 Scout 17B',
+    note: 'Thế hệ mới, cân bằng tốc độ & chất lượng (Free)',
+  },
+  {
+    id: '@cf/google/gemma-3-12b-it',
+    label: 'Gemma 3 12B',
+    note: 'Tiếng Việt mượt, gọn nhẹ (Free)',
+  },
+  {
+    id: '@cf/qwen/qwen2.5-72b-instruct',
+    label: 'Qwen 2.5 72B',
+    note: 'Đa ngôn ngữ & lập luận tốt (Free)',
+  },
+];
+
 const PREFS_STORAGE_KEY = 'local_notion_ai_prefs_v1';
 const USAGE_STORAGE_KEY = 'local_notion_ai_usage_v1';
 
 const DEFAULT_PREFS: AiPreferences = {
   geminiModel: 'gemini-2.5-flash',
   groqModel: 'llama-3.3-70b-versatile',
+  cloudflareModel: '@cf/meta/llama-3.3-70b-instruct-fp8-fast',
+  cloudflareWorkerUrl: '',
+  cloudflareAccountId: '',
   autoFallback: true,
   taskRouting: {
-    journal_reflect: 'auto', // auto -> ưu tiên Gemini (cảm xúc/ngữ cảnh sâu)
-    page_assist: 'auto', // auto -> ưu tiên Groq (nhanh, tiết kiệm quota Gemini)
-    chat: 'auto', // auto -> ưu tiên Groq (phản hồi tức thì)
-    quick_summary: 'auto', // auto -> ưu tiên Groq
+    journal_reflect: 'auto', // auto -> Cloudflare -> Groq -> Gemini (cuối cùng)
+    page_assist: 'auto', // auto -> Groq -> Cloudflare -> Gemini (cuối cùng)
+    chat: 'auto', // auto -> Groq -> Cloudflare -> Gemini (cuối cùng)
+    quick_summary: 'auto', // auto -> Groq -> Cloudflare -> Gemini (cuối cùng)
   },
 };
 
-// Thứ tự ưu tiên mặc định theo từng loại tác vụ để chia tải token giữa 2 provider
-const AUTO_TASK_PRIMARY: Record<AiTaskType, AiProvider> = {
-  journal_reflect: 'gemini',
-  page_assist: 'groq',
-  chat: 'groq',
-  quick_summary: 'groq',
+// Thứ tự ưu tiên mặc định theo từng tác vụ: chia tải Groq & Cloudflare, luôn để Gemini CUỐI CÙNG
+const AUTO_TASK_CHAIN: Record<AiTaskType, AiProvider[]> = {
+  journal_reflect: ['cloudflare', 'groq', 'gemini'],
+  page_assist: ['groq', 'cloudflare', 'gemini'],
+  chat: ['groq', 'cloudflare', 'gemini'],
+  quick_summary: ['groq', 'cloudflare', 'gemini'],
 };
 
 export const AI_TASK_LABELS: Record<
@@ -103,31 +137,33 @@ export const AI_TASK_LABELS: Record<
 > = {
   journal_reflect: {
     title: 'Nhật ký (tóm tắt, cảm xúc, điểm sáng)',
-    autoDesc: 'Ưu tiên Gemini → dự phòng Groq',
+    autoDesc: 'Cloudflare → Groq → Gemini (cuối cùng)',
   },
   page_assist: {
     title: 'Tài liệu (tóm tắt, tags, dàn ý, viết lại)',
-    autoDesc: 'Ưu tiên Groq → dự phòng Gemini',
+    autoDesc: 'Groq → Cloudflare → Gemini (cuối cùng)',
   },
   chat: {
     title: 'Chat AI nhanh toàn app',
-    autoDesc: 'Ưu tiên Groq → dự phòng Gemini',
+    autoDesc: 'Groq → Cloudflare → Gemini (cuối cùng)',
   },
   quick_summary: {
     title: 'Tóm tắt nhanh',
-    autoDesc: 'Ưu tiên Groq → dự phòng Gemini',
+    autoDesc: 'Groq → Cloudflare → Gemini (cuối cùng)',
   },
 };
 
 export const AI_PROVIDER_LABELS: Record<AiProvider, string> = {
-  gemini: 'Gemini',
   groq: 'Groq',
+  cloudflare: 'Cloudflare AI',
+  gemini: 'Gemini',
 };
 
-// Circuit breaker nhẹ trong RAM (nếu provider chạm 429 liên tục sẽ tạm nghỉ 45s)
+// Circuit breaker nhẹ trong RAM (nếu provider chạm 429/503 liên tục sẽ tạm nghỉ 45s)
 const providerCooldownUntil: Record<AiProvider, number> = {
   gemini: 0,
   groq: 0,
+  cloudflare: 0,
 };
 const COOLDOWN_MS = 45_000;
 const REQUEST_TIMEOUT_MS = 45_000;
@@ -188,7 +224,13 @@ export function validateApiKeyFormat(
   const key = rawKey.trim();
   if (!key) return null; // cho phép rỗng để xóa key
   if (/\s/.test(key)) {
-    return 'API key không được chứa khoảng trắng hoặc xuống dòng.';
+    return 'API key / Secret không được chứa khoảng trắng hoặc xuống dòng.';
+  }
+  if (provider === 'cloudflare') {
+    if (key.length < 6) {
+      return 'Token / Secret Cloudflare quá ngắn (tối thiểu 6 ký tự).';
+    }
+    return null;
   }
   if (key.length < 20) {
     return 'API key quá ngắn, vui lòng kiểm tra lại.';
@@ -206,6 +248,26 @@ export function validateApiKeyFormat(
   return null;
 }
 
+/**
+ * Kiểm tra URL Worker Cloudflare hợp lệ & an toàn (chỉ cho phép https:// hoặc http://localhost).
+ */
+export function validateCloudflareWorkerUrl(rawUrl: string): string | null {
+  const clean = rawUrl.trim();
+  if (!clean) return null;
+  try {
+    const parsed = new URL(clean);
+    const isLocal =
+      parsed.protocol === 'http:' &&
+      (parsed.hostname === 'localhost' || parsed.hostname === '127.0.0.1');
+    if (parsed.protocol !== 'https:' && !isLocal) {
+      return 'Worker URL phải dùng giao thức https:// (hoặc http://localhost khi test máy cục bộ).';
+    }
+    return null;
+  } catch {
+    return 'Worker URL không đúng định dạng (ví dụ: https://my-ai-proxy.yourname.workers.dev).';
+  }
+}
+
 export function getAiPreferences(): AiPreferences {
   try {
     const raw = localStorage.getItem(PREFS_STORAGE_KEY);
@@ -220,6 +282,18 @@ export function getAiPreferences(): AiPreferences {
         typeof parsed.groqModel === 'string' && parsed.groqModel.trim()
           ? parsed.groqModel.trim()
           : DEFAULT_PREFS.groqModel,
+      cloudflareModel:
+        typeof parsed.cloudflareModel === 'string' && parsed.cloudflareModel.trim()
+          ? parsed.cloudflareModel.trim()
+          : DEFAULT_PREFS.cloudflareModel,
+      cloudflareWorkerUrl:
+        typeof parsed.cloudflareWorkerUrl === 'string'
+          ? parsed.cloudflareWorkerUrl.trim()
+          : '',
+      cloudflareAccountId:
+        typeof parsed.cloudflareAccountId === 'string'
+          ? parsed.cloudflareAccountId.trim()
+          : '',
       autoFallback:
         typeof parsed.autoFallback === 'boolean'
           ? parsed.autoFallback
@@ -242,6 +316,7 @@ export interface DailyAiUsage {
   date: string;
   gemini: number;
   groq: number;
+  cloudflare: number;
 }
 
 function getLocalToday(): string {
@@ -256,16 +331,17 @@ export function getDailyAiUsage(): DailyAiUsage {
   const today = getLocalToday();
   try {
     const raw = localStorage.getItem(USAGE_STORAGE_KEY);
-    if (!raw) return { date: today, gemini: 0, groq: 0 };
+    if (!raw) return { date: today, gemini: 0, groq: 0, cloudflare: 0 };
     const parsed = JSON.parse(raw) as DailyAiUsage;
-    if (parsed?.date !== today) return { date: today, gemini: 0, groq: 0 };
+    if (parsed?.date !== today) return { date: today, gemini: 0, groq: 0, cloudflare: 0 };
     return {
       date: today,
       gemini: Number(parsed.gemini) || 0,
       groq: Number(parsed.groq) || 0,
+      cloudflare: Number(parsed.cloudflare) || 0,
     };
   } catch {
-    return { date: today, gemini: 0, groq: 0 };
+    return { date: today, gemini: 0, groq: 0, cloudflare: 0 };
   }
 }
 
@@ -279,10 +355,19 @@ function recordAiUsage(provider: AiProvider): void {
   }
 }
 
-export function getConfiguredAiProviders(): { gemini: boolean; groq: boolean } {
+export function getConfiguredAiProviders(): {
+  gemini: boolean;
+  groq: boolean;
+  cloudflare: boolean;
+} {
+  const prefs = getAiPreferences();
+  const hasCf =
+    Boolean(prefs.cloudflareWorkerUrl.trim()) ||
+    (Boolean(prefs.cloudflareAccountId.trim()) && hasEncryptedAiKey('cloudflare'));
   return {
     gemini: hasEncryptedAiKey('gemini'),
     groq: hasEncryptedAiKey('groq'),
+    cloudflare: hasCf,
   };
 }
 
@@ -769,10 +854,146 @@ async function callGroqOnce(params: {
   }
 }
 
+async function callCloudflareOnce(params: {
+  apiKey: string;
+  workerUrl?: string;
+  accountId?: string;
+  model: string;
+  systemInstruction?: string;
+  messages: AiChatMessage[];
+  temperature?: number;
+  maxOutputTokens?: number;
+  onToken?: (delta: string, fullText: string) => void;
+  signal?: AbortSignal;
+}): Promise<string> {
+  const workerUrl = (params.workerUrl || '').trim();
+  const accountId = (params.accountId || '').trim();
+
+  let url = '';
+  if (workerUrl) {
+    const urlErr = validateCloudflareWorkerUrl(workerUrl);
+    if (urlErr) {
+      throw new AiServiceError('BAD_REQUEST', urlErr, {
+        provider: 'cloudflare',
+        retryable: false,
+      });
+    }
+    url = workerUrl;
+  } else if (accountId) {
+    url = `https://api.cloudflare.com/client/v4/accounts/${encodeURIComponent(accountId)}/ai/v1/chat/completions`;
+  } else {
+    throw new AiServiceError(
+      'MISSING_KEY',
+      'Chưa nhập Worker URL (hoặc Account ID) cho Cloudflare Workers AI.',
+      { provider: 'cloudflare', retryable: false }
+    );
+  }
+
+  const useStream = Boolean(params.onToken);
+  const openAiMessages: Array<{
+    role: 'system' | 'user' | 'assistant';
+    content: string;
+  }> = [];
+  if (params.systemInstruction?.trim()) {
+    openAiMessages.push({
+      role: 'system',
+      content: params.systemInstruction.trim(),
+    });
+  }
+  for (const m of params.messages) {
+    openAiMessages.push({ role: m.role, content: m.content });
+  }
+
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/json',
+  };
+  if (params.apiKey.trim()) {
+    headers.Authorization = `Bearer ${params.apiKey.trim()}`;
+  }
+
+  const { signal, cleanup, wasTimeout } = createCombinedSignal(
+    params.signal,
+    REQUEST_TIMEOUT_MS
+  );
+
+  try {
+    const res = await fetch(url, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({
+        model: params.model,
+        messages: openAiMessages,
+        temperature: params.temperature ?? 0.7,
+        max_tokens: params.maxOutputTokens ?? 1400,
+        stream: useStream,
+      }),
+      signal,
+    });
+
+    if (!res.ok) {
+      const errText = await res.text().catch(() => '');
+      throw mapHttpError('cloudflare', res.status, errText);
+    }
+
+    const contentType = (res.headers.get('content-type') || '').toLowerCase();
+    if (!useStream || contentType.includes('application/json')) {
+      const data = await res.json();
+      const text = String(
+        data?.choices?.[0]?.message?.content ??
+          data?.result?.response ??
+          data?.response ??
+          ''
+      );
+      if (useStream && text) {
+        params.onToken?.(text, text);
+      }
+      return text;
+    }
+
+    let fullText = '';
+    await readSseStream(res, (payload) => {
+      let chunk: any;
+      try {
+        chunk = JSON.parse(payload);
+      } catch {
+        return;
+      }
+      // Hỗ trợ cả SSE OpenAI-compatible (choices[0].delta.content) lẫn native Workers AI SSE (response)
+      const delta =
+        chunk?.choices?.[0]?.delta?.content ??
+        (typeof chunk?.response === 'string' ? chunk.response : '');
+      if (typeof delta === 'string' && delta) {
+        fullText += delta;
+        params.onToken?.(delta, fullText);
+      }
+    });
+    return fullText;
+  } catch (err) {
+    const mapped = mapNetworkError(
+      'cloudflare',
+      err,
+      wasTimeout(),
+      Boolean(params.signal?.aborted)
+    );
+    if (mapped.code === 'CORS_OR_NETWORK' && !workerUrl) {
+      throw new AiServiceError(
+        'CORS_OR_NETWORK',
+        'Cloudflare API trực tiếp bị trình duyệt chặn CORS. Hãy triển khai Cloudflare Worker (có sẵn code mẫu trong Cài đặt) và dán Worker URL vào ô Cloudflare.',
+        { provider: 'cloudflare', retryable: false }
+      );
+    }
+    throw mapped;
+  } finally {
+    cleanup();
+  }
+}
+
 async function callProviderWithRetry(params: {
   provider: AiProvider;
   apiKey: string;
   model: string;
+  cloudflareWorkerUrl?: string;
+  cloudflareAccountId?: string;
   systemInstruction?: string;
   messages: AiChatMessage[];
   temperature?: number;
@@ -794,6 +1015,13 @@ async function callProviderWithRetry(params: {
       const result =
         params.provider === 'gemini'
           ? await callGeminiOnce({ ...params, onToken: wrappedOnToken })
+          : params.provider === 'cloudflare'
+          ? await callCloudflareOnce({
+              ...params,
+              workerUrl: params.cloudflareWorkerUrl,
+              accountId: params.cloudflareAccountId,
+              onToken: wrappedOnToken,
+            })
           : await callGroqOnce({ ...params, onToken: wrappedOnToken });
       clearProviderCooldown(params.provider);
       recordAiUsage(params.provider);
@@ -813,7 +1041,7 @@ async function callProviderWithRetry(params: {
         streamedAny ||
         attempt >= MAX_RETRIES_PER_PROVIDER
       ) {
-        if (aiErr.code === 'RATE_LIMITED') {
+        if (aiErr.code === 'RATE_LIMITED' || aiErr.code === 'SERVER_ERROR') {
           markProviderCooldown(params.provider);
         }
         throw aiErr;
@@ -861,66 +1089,97 @@ export async function runAiTask(
   options: RunAiTaskOptions
 ): Promise<RunAiTaskResult> {
   const configured = getConfiguredAiProviders();
-  if (!configured.gemini && !configured.groq) {
+  if (!configured.gemini && !configured.groq && !configured.cloudflare) {
     throw new AiServiceError(
       'MISSING_KEY',
-      'Chưa cấu hình API key nào. Hãy mở Cài đặt → Trợ lý AI (Gemini & Groq) để thêm key miễn phí.'
+      'Chưa cấu hình nhà cung cấp AI nào. Hãy mở Cài đặt → Trợ lý AI để thêm Groq, Cloudflare Workers AI hoặc Gemini.'
     );
   }
 
+  const prefs = getAiPreferences();
+  const hasUnprotectedCloudflareWorker =
+    Boolean(prefs.cloudflareWorkerUrl.trim()) &&
+    !hasEncryptedAiKey('cloudflare');
   const sessionKey = getSessionPrivacyKey();
-  if (!sessionKey) {
+
+  if (!sessionKey && !hasUnprotectedCloudflareWorker) {
     throw new AiServiceError(
       'LOCKED',
       'Phiên riêng tư đang khóa. Hãy nhập mã PIN riêng tư để giải mã API key trước khi dùng AI.'
     );
   }
 
-  const [geminiKey, groqKey] = await Promise.all([
-    configured.gemini ? loadEncryptedAiKey(sessionKey, 'gemini') : Promise.resolve(null),
-    configured.groq ? loadEncryptedAiKey(sessionKey, 'groq') : Promise.resolve(null),
+  const [geminiKey, groqKey, cfKey] = await Promise.all([
+    sessionKey && configured.gemini
+      ? loadEncryptedAiKey(sessionKey, 'gemini')
+      : Promise.resolve(null),
+    sessionKey && configured.groq
+      ? loadEncryptedAiKey(sessionKey, 'groq')
+      : Promise.resolve(null),
+    sessionKey && hasEncryptedAiKey('cloudflare')
+      ? loadEncryptedAiKey(sessionKey, 'cloudflare')
+      : Promise.resolve(null),
   ]);
 
-  const keys: Record<AiProvider, string | null> = {
-    gemini: geminiKey,
-    groq: groqKey,
+  const isProviderReady: Record<AiProvider, boolean> = {
+    gemini: Boolean(geminiKey),
+    groq: Boolean(groqKey),
+    cloudflare:
+      Boolean(prefs.cloudflareWorkerUrl.trim()) &&
+      (!hasEncryptedAiKey('cloudflare') || Boolean(cfKey))
+        ? true
+        : Boolean(prefs.cloudflareAccountId.trim() && cfKey),
   };
 
-  if (!keys.gemini && !keys.groq) {
+  if (
+    !isProviderReady.gemini &&
+    !isProviderReady.groq &&
+    !isProviderReady.cloudflare
+  ) {
     throw new AiServiceError(
       'INVALID_KEY',
-      'Không giải mã được API key đã lưu (có thể do đổi PIN). Vui lòng nhập lại key trong Cài đặt.'
+      'Không giải mã được API key đã lưu (có thể do đổi PIN). Vui lòng kiểm tra lại trong Cài đặt.'
     );
   }
 
-  const prefs = getAiPreferences();
+  const keys: Record<AiProvider, string> = {
+    gemini: geminiKey || '',
+    groq: groqKey || '',
+    cloudflare: cfKey || '',
+  };
+
   const routeChoice =
     options.preferredProvider ?? prefs.taskRouting[options.task] ?? 'auto';
-  const primary: AiProvider =
-    routeChoice === 'auto' ? AUTO_TASK_PRIMARY[options.task] : routeChoice;
-  const secondary: AiProvider = primary === 'gemini' ? 'groq' : 'gemini';
+  const defaultChain = AUTO_TASK_CHAIN[options.task];
+  const baseOrder: AiProvider[] =
+    routeChoice === 'auto'
+      ? defaultChain
+      : [routeChoice, ...defaultChain.filter((p) => p !== routeChoice)];
 
-  // Xây dựng thứ tự thử provider
-  const plan: AiProvider[] = [];
-  if (keys[primary]) plan.push(primary);
-  if (keys[secondary] && (prefs.autoFallback || !keys[primary])) {
-    plan.push(secondary);
+  const primary = baseOrder[0];
+
+  // Xây dựng danh sách provider sẵn sàng chạy theo thứ tự ưu tiên (Gemini luôn ở cuối khi auto)
+  let plan: AiProvider[] = [];
+  if (isProviderReady[primary]) {
+    plan.push(primary);
+  }
+  for (const p of baseOrder.slice(1)) {
+    if (isProviderReady[p] && (prefs.autoFallback || plan.length === 0)) {
+      plan.push(p);
+    }
   }
 
-  // Nếu có cả 2 provider và primary đang trong thời gian cooldown (429 gần đây), ưu tiên đẩy secondary lên trước
-  if (
-    plan.length === 2 &&
-    prefs.autoFallback &&
-    isProviderInCooldown(plan[0]) &&
-    !isProviderInCooldown(plan[1])
-  ) {
-    plan.reverse();
+  // Đẩy các provider đang trong thời gian cooldown (vừa bị 429/503) xuống sau provider khỏe mạnh
+  if (plan.length > 1 && prefs.autoFallback) {
+    const healthy = plan.filter((p) => !isProviderInCooldown(p));
+    const cooling = plan.filter((p) => isProviderInCooldown(p));
+    plan = [...healthy, ...cooling];
   }
 
   if (plan.length === 0) {
     throw new AiServiceError(
       'MISSING_KEY',
-      `Chưa có API key cho ${AI_PROVIDER_LABELS[primary]}. Hãy thêm key trong Cài đặt hoặc bật tự động chuyển dự phòng.`
+      `Chưa cấu hình ${AI_PROVIDER_LABELS[primary]}. Hãy thêm cấu hình trong Cài đặt hoặc bật tự động chuyển dự phòng.`
     );
   }
 
@@ -929,8 +1188,13 @@ export async function runAiTask(
 
   for (let i = 0; i < plan.length; i++) {
     const provider = plan[i];
-    const apiKey = keys[provider]!;
-    const model = provider === 'gemini' ? prefs.geminiModel : prefs.groqModel;
+    const apiKey = keys[provider];
+    const model =
+      provider === 'gemini'
+        ? prefs.geminiModel
+        : provider === 'cloudflare'
+        ? prefs.cloudflareModel
+        : prefs.groqModel;
     const usedFallback = i > 0 || (routeChoice !== 'auto' && provider !== primary);
 
     options.onProviderSelected?.({ provider, model, usedFallback });
@@ -940,6 +1204,8 @@ export async function runAiTask(
         provider,
         apiKey,
         model,
+        cloudflareWorkerUrl: prefs.cloudflareWorkerUrl,
+        cloudflareAccountId: prefs.cloudflareAccountId,
         systemInstruction: options.systemInstruction,
         messages: options.messages,
         temperature: options.temperature,
@@ -961,7 +1227,7 @@ export async function runAiTask(
           : new AiServiceError('UNKNOWN', String(err), { provider });
 
       // Nếu model đã lưu bị ngừng hỗ trợ (404), tự động dò model sống trên chính key này và thử lại ngay
-      if (aiErr.code === 'MODEL_NOT_FOUND') {
+      if (aiErr.code === 'MODEL_NOT_FOUND' && provider !== 'cloudflare') {
         const liveModels: string[] = await fetchAvailableModels(
           provider,
           apiKey
@@ -1087,7 +1353,8 @@ export function pickBestFreeModel(
 export async function testAiProviderConnection(
   provider: AiProvider,
   apiKey: string,
-  model: string
+  model: string,
+  extra?: { cloudflareWorkerUrl?: string; cloudflareAccountId?: string }
 ): Promise<{
   ok: true;
   latencyMs: number;
@@ -1097,6 +1364,36 @@ export async function testAiProviderConnection(
   autoSwitched: boolean;
 }> {
   const cleanKey = apiKey.trim();
+  if (provider === 'cloudflare') {
+    const workerUrl = (extra?.cloudflareWorkerUrl || '').trim();
+    const accountId = (extra?.cloudflareAccountId || '').trim();
+    if (!workerUrl && !accountId) {
+      throw new AiServiceError(
+        'MISSING_KEY',
+        'Vui lòng nhập Cloudflare Worker URL (khuyên dùng) hoặc Account ID + API Token.'
+      );
+    }
+    const startedAt = performance.now();
+    const reply = await callCloudflareOnce({
+      apiKey: cleanKey,
+      workerUrl,
+      accountId,
+      model,
+      messages: [{ role: 'user', content: 'Trả lời đúng 2 từ: "Kết nối OK"' }],
+      temperature: 0,
+      maxOutputTokens: 20,
+    });
+    const latencyMs = Math.round(performance.now() - startedAt);
+    return {
+      ok: true,
+      latencyMs,
+      reply: reply.trim() || 'OK',
+      availableModels: CLOUDFLARE_MODEL_PRESETS.map((m) => m.id),
+      resolvedModel: model,
+      autoSwitched: false,
+    };
+  }
+
   if (!cleanKey) {
     throw new AiServiceError('MISSING_KEY', 'Vui lòng nhập API key trước khi kiểm tra.');
   }

@@ -17,6 +17,9 @@ import {
   ExternalLink,
   ShieldCheck,
   Split,
+  Copy,
+  Check,
+  Code2,
 } from 'lucide-react';
 import { db } from '../db';
 import {
@@ -34,13 +37,16 @@ import {
 } from '../utils/privacyCrypto';
 import {
   AI_TASK_LABELS,
+  CLOUDFLARE_MODEL_PRESETS,
   GEMINI_MODEL_PRESETS,
   GROQ_MODEL_PRESETS,
   getAiPreferences,
+  getConfiguredAiProviders,
   getDailyAiUsage,
   saveAiPreferences,
   testAiProviderConnection,
   validateApiKeyFormat,
+  validateCloudflareWorkerUrl,
   type AiPreferences,
   type AiProvider,
   type AiRouteChoice,
@@ -48,6 +54,41 @@ import {
 } from '../services/aiService';
 
 const CUSTOM_MODEL_VALUE = '__custom__';
+
+const CLOUDFLARE_WORKER_SNIPPET = `const ALLOWED_ORIGINS = new Set([
+  'https://nobeone21122006-max.github.io',
+  'http://localhost:5173',
+]);
+function cors(origin) {
+  return {
+    'Access-Control-Allow-Origin': ALLOWED_ORIGINS.has(origin)
+      ? origin
+      : 'https://nobeone21122006-max.github.io',
+    'Access-Control-Allow-Methods': 'POST, OPTIONS',
+    'Access-Control-Allow-Headers': 'Content-Type, Authorization',
+    Vary: 'Origin',
+  };
+}
+export default {
+  async fetch(req, env) {
+    const headers = cors(req.headers.get('Origin') || '');
+    if (req.method === 'OPTIONS') return new Response(null, { status: 204, headers });
+    if (env.CLIENT_SECRET && req.headers.get('Authorization') !== 'Bearer ' + env.CLIENT_SECRET) {
+      return Response.json({ error: { message: 'Unauthorized' } }, { status: 401, headers });
+    }
+    const body = await req.json();
+    const res = await env.AI.run(body.model || '@cf/meta/llama-3.3-70b-instruct-fp8-fast', {
+      messages: body.messages || [],
+      max_tokens: body.max_tokens || 1400,
+      temperature: body.temperature ?? 0.7,
+      stream: Boolean(body.stream),
+    });
+    if (body.stream) {
+      return new Response(res, { headers: { ...headers, 'Content-Type': 'text/event-stream' } });
+    }
+    return Response.json({ choices: [{ message: { content: res?.response || '' } }] }, { headers });
+  },
+};`;
 
 interface ProviderTestState {
   status: 'idle' | 'testing' | 'ok' | 'error';
@@ -82,21 +123,35 @@ export function AiSettingsWidget() {
   const [groqHasSaved, setGroqHasSaved] = useState(() =>
     hasEncryptedAiKey('groq')
   );
+  const [cfHasSaved, setCfHasSaved] = useState(
+    () => getConfiguredAiProviders().cloudflare
+  );
   const [geminiKeyInput, setGeminiKeyInput] = useState('');
   const [groqKeyInput, setGroqKeyInput] = useState('');
+  const [cfKeyInput, setCfKeyInput] = useState('');
+  const [cfWorkerUrlInput, setCfWorkerUrlInput] = useState(
+    () => getAiPreferences().cloudflareWorkerUrl
+  );
   const [showGeminiKey, setShowGeminiKey] = useState(false);
   const [showGroqKey, setShowGroqKey] = useState(false);
+  const [showCfKey, setShowCfKey] = useState(false);
+  const [showWorkerSnippet, setShowWorkerSnippet] = useState(false);
+  const [copiedWorkerCode, setCopiedWorkerCode] = useState(false);
   const [geminiLiveModels, setGeminiLiveModels] = useState<string[]>([]);
   const [groqLiveModels, setGroqLiveModels] = useState<string[]>([]);
 
   const [prefs, setPrefs] = useState<AiPreferences>(() => getAiPreferences());
   const [customGeminiModel, setCustomGeminiModel] = useState('');
   const [customGroqModel, setCustomGroqModel] = useState('');
+  const [customCfModel, setCustomCfModel] = useState('');
 
   const [geminiTest, setGeminiTest] = useState<ProviderTestState>({
     status: 'idle',
   });
   const [groqTest, setGroqTest] = useState<ProviderTestState>({
+    status: 'idle',
+  });
+  const [cfTest, setCfTest] = useState<ProviderTestState>({
     status: 'idle',
   });
   const [notice, setNotice] = useState<string | null>(null);
@@ -109,8 +164,10 @@ export function AiSettingsWidget() {
       if (!next) {
         setGeminiKeyInput('');
         setGroqKeyInput('');
+        setCfKeyInput('');
         setShowGeminiKey(false);
         setShowGroqKey(false);
+        setShowCfKey(false);
       }
     });
   }, []);
@@ -118,20 +175,24 @@ export function AiSettingsWidget() {
   // Giải mã các API key đã lưu khi phiên đã mở khóa PIN
   useEffect(() => {
     let cancelled = false;
-    setGeminiHasSaved(hasEncryptedAiKey('gemini'));
-    setGroqHasSaved(hasEncryptedAiKey('groq'));
+    const configured = getConfiguredAiProviders();
+    setGeminiHasSaved(configured.gemini);
+    setGroqHasSaved(configured.groq);
+    setCfHasSaved(configured.cloudflare);
     setUsage(getDailyAiUsage());
 
     if (!privacyKey) return;
 
     (async () => {
-      const [gKey, qKey] = await Promise.all([
+      const [gKey, qKey, cKey] = await Promise.all([
         loadEncryptedAiKey(privacyKey, 'gemini'),
         loadEncryptedAiKey(privacyKey, 'groq'),
+        loadEncryptedAiKey(privacyKey, 'cloudflare'),
       ]);
       if (!cancelled) {
         setGeminiKeyInput(gKey || '');
         setGroqKeyInput(qKey || '');
+        setCfKeyInput(cKey || '');
       }
     })();
 
@@ -180,12 +241,49 @@ export function AiSettingsWidget() {
     setPinError(null);
     setGeminiHasSaved(false);
     setGroqHasSaved(false);
+    setCfHasSaved(Boolean(prefs.cloudflareWorkerUrl.trim()));
     setNotice('Đã xóa mã PIN cũ. Hãy tạo mã PIN mới (tối thiểu 4 ký tự) bên trên.');
   };
 
   const handleSaveKey = async (provider: AiProvider) => {
     if (!privacyKey) return;
     setNotice(null);
+
+    if (provider === 'cloudflare') {
+      const urlErr = validateCloudflareWorkerUrl(cfWorkerUrlInput);
+      if (urlErr) {
+        setCfTest({ status: 'error', message: urlErr });
+        return;
+      }
+      const keyErr = validateApiKeyFormat('cloudflare', cfKeyInput);
+      if (keyErr) {
+        setCfTest({ status: 'error', message: keyErr });
+        return;
+      }
+      try {
+        const cleanUrl = cfWorkerUrlInput.trim();
+        updatePrefs((p) => ({ ...p, cloudflareWorkerUrl: cleanUrl }));
+        await saveEncryptedAiKey(privacyKey, 'cloudflare', cfKeyInput);
+        const ready = Boolean(cleanUrl);
+        setCfHasSaved(ready);
+        setCfTest({
+          status: 'ok',
+          message: ready
+            ? 'Đã lưu Cloudflare Worker URL & mã hóa Secret (AES-256-GCM).'
+            : 'Đã xóa cấu hình Cloudflare Workers AI.',
+        });
+      } catch (err) {
+        setCfTest({
+          status: 'error',
+          message:
+            err instanceof Error
+              ? err.message
+              : 'Không thể lưu cấu hình Cloudflare.',
+        });
+      }
+      return;
+    }
+
     const rawValue = provider === 'gemini' ? geminiKeyInput : groqKeyInput;
     const setTestState = provider === 'gemini' ? setGeminiTest : setGroqTest;
 
@@ -223,15 +321,78 @@ export function AiSettingsWidget() {
       setGeminiKeyInput('');
       setGeminiHasSaved(false);
       setGeminiTest({ status: 'idle' });
+    } else if (provider === 'cloudflare') {
+      setCfKeyInput('');
+      setCfWorkerUrlInput('');
+      updatePrefs((p) => ({
+        ...p,
+        cloudflareWorkerUrl: '',
+        cloudflareAccountId: '',
+      }));
+      setCfHasSaved(false);
+      setCfTest({ status: 'idle' });
     } else {
       setGroqKeyInput('');
       setGroqHasSaved(false);
       setGroqTest({ status: 'idle' });
     }
-    setNotice(`Đã xóa API key ${provider === 'gemini' ? 'Gemini' : 'Groq'}.`);
+    setNotice(
+      `Đã xóa cấu hình ${
+        provider === 'gemini'
+          ? 'Gemini'
+          : provider === 'cloudflare'
+          ? 'Cloudflare Workers AI'
+          : 'Groq'
+      }.`
+    );
   };
 
   const handleTestProvider = async (provider: AiProvider) => {
+    if (provider === 'cloudflare') {
+      const cleanUrl = cfWorkerUrlInput.trim();
+      const urlErr = validateCloudflareWorkerUrl(cleanUrl);
+      if (urlErr) {
+        setCfTest({ status: 'error', message: urlErr });
+        return;
+      }
+      if (!cleanUrl) {
+        setCfTest({
+          status: 'error',
+          message:
+            'Hãy dán Worker URL (https://...workers.dev) trước khi kiểm tra kết nối.',
+        });
+        return;
+      }
+      setCfTest({ status: 'testing', message: 'Đang kiểm tra Cloudflare Worker...' });
+      try {
+        const res = await testAiProviderConnection(
+          'cloudflare',
+          cfKeyInput.trim(),
+          prefs.cloudflareModel,
+          { cloudflareWorkerUrl: cleanUrl }
+        );
+        updatePrefs((p) => ({ ...p, cloudflareWorkerUrl: cleanUrl }));
+        if (privacyKey) {
+          await saveEncryptedAiKey(privacyKey, 'cloudflare', cfKeyInput);
+        }
+        setCfHasSaved(true);
+        setCfTest({
+          status: 'ok',
+          message: `Kết nối Cloudflare AI thành công (${res.latencyMs}ms · ${res.resolvedModel}) · Đã lưu.`,
+        });
+        setUsage(getDailyAiUsage());
+      } catch (err) {
+        setCfTest({
+          status: 'error',
+          message:
+            err instanceof Error
+              ? err.message
+              : 'Kiểm tra kết nối Cloudflare thất bại.',
+        });
+      }
+      return;
+    }
+
     const keyVal = (
       provider === 'gemini' ? geminiKeyInput : groqKeyInput
     ).trim();
@@ -287,6 +448,16 @@ export function AiSettingsWidget() {
     }
   };
 
+  const handleCopyWorkerCode = async () => {
+    try {
+      await navigator.clipboard.writeText(CLOUDFLARE_WORKER_SNIPPET);
+      setCopiedWorkerCode(true);
+      setTimeout(() => setCopiedWorkerCode(false), 1800);
+    } catch {
+      // ignore
+    }
+  };
+
   const geminiModelOptions = Array.from(
     new Set([
       ...geminiLiveModels,
@@ -301,23 +472,33 @@ export function AiSettingsWidget() {
       ...GROQ_MODEL_PRESETS.map((m) => m.id),
     ])
   );
+  const cfModelOptions = Array.from(
+    new Set([
+      prefs.cloudflareModel,
+      ...CLOUDFLARE_MODEL_PRESETS.map((m) => m.id),
+    ])
+  );
 
   const isGeminiCustomOpen = customGeminiModel !== '';
   const isGroqCustomOpen = customGroqModel !== '';
+  const isCfCustomOpen = customCfModel !== '';
 
   return (
     <div className="ai-settings-card">
       <div className="ai-settings-head">
         <div className="ai-settings-title">
           <Sparkles size={15} />
-          <span>Gemini Free + Groq Free (Chia task)</span>
+          <span>Groq · Cloudflare AI · Gemini (Ưu tiên Gemini cuối)</span>
         </div>
         <div className="ai-settings-badges">
-          <span className={`ai-pill-dot ${geminiHasSaved ? 'ready' : ''}`}>
-            Gemini {geminiHasSaved ? '✓' : '–'}
-          </span>
           <span className={`ai-pill-dot ${groqHasSaved ? 'ready' : ''}`}>
             Groq {groqHasSaved ? '✓' : '–'}
+          </span>
+          <span className={`ai-pill-dot ${cfHasSaved ? 'ready' : ''}`}>
+            CF AI {cfHasSaved ? '✓' : '–'}
+          </span>
+          <span className={`ai-pill-dot ${geminiHasSaved ? 'ready' : ''}`}>
+            Gemini {geminiHasSaved ? '✓' : '–'}
           </span>
           {privacyKey && (
             <button
@@ -672,14 +853,200 @@ export function AiSettingsWidget() {
             )}
           </div>
 
+          {/* === CLOUDFLARE WORKERS AI (FREE 10K NEURONS/NGÀY) === */}
+          <div className="ai-provider-box">
+            <div className="ai-provider-top">
+              <strong>3. Cloudflare Workers AI (Free 10k Neurons/ngày)</strong>
+              <a
+                href="https://dash.cloudflare.com/?to=/:account/workers-and-pages"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="ai-ext-link"
+              >
+                Mở Cloudflare Workers <ExternalLink size={11} />
+              </a>
+            </div>
+
+            <div className="ai-key-input-row">
+              <input
+                type="url"
+                className="modal-input"
+                style={{ flex: 1 }}
+                placeholder="Dán Worker URL (vd: https://my-ai.tenban.workers.dev)..."
+                value={cfWorkerUrlInput}
+                onChange={(e) => setCfWorkerUrlInput(e.target.value)}
+                autoComplete="off"
+                spellCheck={false}
+              />
+            </div>
+
+            <div className="ai-key-input-row">
+              <div className="ai-password-wrap">
+                <input
+                  type={showCfKey ? 'text' : 'password'}
+                  className="modal-input"
+                  placeholder="Mã bí mật CLIENT_SECRET trên Worker (tùy chọn)..."
+                  value={cfKeyInput}
+                  onChange={(e) => setCfKeyInput(e.target.value)}
+                  autoComplete="off"
+                  spellCheck={false}
+                />
+                <button
+                  type="button"
+                  className="ai-eye-btn"
+                  onClick={() => setShowCfKey((v) => !v)}
+                  aria-label={showCfKey ? 'Ẩn Secret Cloudflare' : 'Hiện Secret Cloudflare'}
+                >
+                  {showCfKey ? <EyeOff size={13} /> : <Eye size={13} />}
+                </button>
+              </div>
+              <button
+                type="button"
+                className="cal-btn primary"
+                onClick={() => void handleSaveKey('cloudflare')}
+              >
+                Lưu
+              </button>
+              <button
+                type="button"
+                className="cal-btn"
+                disabled={cfTest.status === 'testing'}
+                onClick={() => void handleTestProvider('cloudflare')}
+                title="Gửi thử 1 tin nhắn ngắn tới Cloudflare Worker của bạn"
+              >
+                <RefreshCw
+                  size={12}
+                  className={cfTest.status === 'testing' ? 'ai-spin' : ''}
+                />{' '}
+                Test
+              </button>
+              {cfHasSaved && (
+                <button
+                  type="button"
+                  className="icon-btn"
+                  onClick={() => handleClearKey('cloudflare')}
+                  title="Xóa cấu hình Cloudflare Workers AI"
+                  aria-label="Xóa cấu hình Cloudflare Workers AI"
+                >
+                  <Trash2 size={13} />
+                </button>
+              )}
+            </div>
+
+            <div className="ai-model-row">
+              <label htmlFor="ai-cf-model">Model:</label>
+              <select
+                id="ai-cf-model"
+                className="task-mini-select"
+                value={isCfCustomOpen ? CUSTOM_MODEL_VALUE : prefs.cloudflareModel}
+                onChange={(e) => {
+                  const val = e.target.value;
+                  if (val === CUSTOM_MODEL_VALUE) {
+                    setCustomCfModel(prefs.cloudflareModel);
+                  } else {
+                    setCustomCfModel('');
+                    updatePrefs((p) => ({ ...p, cloudflareModel: val }));
+                  }
+                }}
+              >
+                {cfModelOptions.map((id) => {
+                  const preset = CLOUDFLARE_MODEL_PRESETS.find((p) => p.id === id);
+                  return (
+                    <option key={id} value={id}>
+                      {preset ? `${preset.label} — ${preset.note}` : id}
+                    </option>
+                  );
+                })}
+                <option value={CUSTOM_MODEL_VALUE}>+ Tự nhập mã model...</option>
+              </select>
+            </div>
+
+            {isCfCustomOpen && (
+              <div className="ai-custom-model-row">
+                <input
+                  type="text"
+                  className="modal-input"
+                  placeholder="vd: @cf/meta/llama-3.3-70b-instruct-fp8-fast"
+                  value={customCfModel}
+                  onChange={(e) => setCustomCfModel(e.target.value)}
+                />
+                <button
+                  type="button"
+                  className="cal-btn primary"
+                  onClick={() => {
+                    const clean = customCfModel.trim();
+                    if (clean) {
+                      updatePrefs((p) => ({ ...p, cloudflareModel: clean }));
+                    }
+                    setCustomCfModel('');
+                  }}
+                >
+                  Áp dụng
+                </button>
+              </div>
+            )}
+
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}>
+              <button
+                type="button"
+                className="ai-mini-link-btn"
+                onClick={() => setShowWorkerSnippet((v) => !v)}
+              >
+                <Code2 size={12} />
+                {showWorkerSnippet
+                  ? 'Ẩn hướng dẫn tạo Worker'
+                  : 'Hướng dẫn tạo Cloudflare Worker miễn phí (không bị CORS)'}
+              </button>
+              {showWorkerSnippet && (
+                <button
+                  type="button"
+                  className="ai-mini-btn"
+                  onClick={() => void handleCopyWorkerCode()}
+                >
+                  {copiedWorkerCode ? <Check size={11} /> : <Copy size={11} />}
+                  {copiedWorkerCode ? 'Đã chép code' : 'Chép code Worker'}
+                </button>
+              )}
+            </div>
+
+            {showWorkerSnippet && (
+              <div className="ai-worker-guide">
+                <div className="muted-hint" style={{ fontSize: 11.5, lineHeight: 1.5 }}>
+                  1. Vào Cloudflare Dashboard → <strong>Workers &amp; Pages</strong> → <strong>Create Worker</strong> → dán code bên dưới → <strong>Deploy</strong>.<br />
+                  2. Vào <strong>Settings → Bindings → Add → Workers AI</strong> → đặt tên biến là <code>AI</code>.<br />
+                  3. (Khuyên dùng) Vào <strong>Variables &amp; Secrets</strong> thêm Secret tên <code>CLIENT_SECRET</code> rồi dán cùng chuỗi đó vào ô ở trên.
+                </div>
+                <pre className="ai-code-block" style={{ maxHeight: 170 }}>
+                  <code>{CLOUDFLARE_WORKER_SNIPPET}</code>
+                </pre>
+              </div>
+            )}
+
+            {cfTest.message && (
+              <div
+                className={`ai-status-msg ${
+                  cfTest.status === 'error'
+                    ? 'error'
+                    : cfTest.status === 'ok'
+                    ? 'ok'
+                    : ''
+                }`}
+              >
+                {cfTest.status === 'ok' && <CheckCircle2 size={12} />}
+                {cfTest.status === 'error' && <AlertTriangle size={12} />}
+                <span>{cfTest.message}</span>
+              </div>
+            )}
+          </div>
+
           {/* === CHIA TASK & TỰ ĐỘNG DỰ PHÒNG === */}
           <div className="ai-routing-box">
             <div className="ai-routing-head">
               <span className="ai-routing-title">
-                <Split size={13} /> Chia task chống hết token
+                <Split size={13} /> Chia task chống quá tải (Gemini ưu tiên cuối)
               </span>
               <span className="ai-usage-chip" title="Số lượt gọi thành công hôm nay">
-                Hôm nay: Gemini {usage.gemini} · Groq {usage.groq}
+                Hôm nay: Groq {usage.groq} · CF {usage.cloudflare} · Gemini {usage.gemini}
               </span>
             </div>
 
@@ -692,8 +1059,8 @@ export function AiSettingsWidget() {
                 }
               />
               <span>
-                Tự động chuyển sang model còn lại khi chạm giới hạn (429) hoặc
-                lỗi mạng
+                Tự động chuyển sang model dự phòng khi chạm giới hạn (429) hoặc
+                quá tải (503)
               </span>
             </label>
 
@@ -716,9 +1083,10 @@ export function AiSettingsWidget() {
                         }));
                       }}
                     >
-                      <option value="auto">Tự động (chia tải)</option>
-                      <option value="gemini">Ưu tiên Gemini</option>
+                      <option value="auto">Tự động (Gemini cuối)</option>
                       <option value="groq">Ưu tiên Groq</option>
+                      <option value="cloudflare">Ưu tiên Cloudflare AI</option>
+                      <option value="gemini">Ưu tiên Gemini</option>
                     </select>
                   </div>
                 )

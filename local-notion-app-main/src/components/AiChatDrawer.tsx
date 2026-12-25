@@ -68,7 +68,7 @@ export function AiChatDrawer({
 
   const [hasKey, setHasKey] = useState(() => {
     const c = getConfiguredAiProviders();
-    return c.gemini || c.groq;
+    return c.gemini || c.groq || c.cloudflare;
   });
   const [isUnlocked, setIsUnlocked] = useState(() =>
     Boolean(getSessionPrivacyKey())
@@ -89,7 +89,7 @@ export function AiChatDrawer({
   useEffect(() => {
     if (isOpen) {
       const c = getConfiguredAiProviders();
-      setHasKey(c.gemini || c.groq);
+      setHasKey(c.gemini || c.groq || c.cloudflare);
       setIsUnlocked(Boolean(getSessionPrivacyKey()));
     }
   }, [isOpen]);
@@ -273,8 +273,9 @@ export function AiChatDrawer({
                 }
                 aria-label="Chọn nhà cung cấp AI cho Chat"
               >
-                <option value="auto">Tự động (Groq → Gemini)</option>
+                <option value="auto">Tự động (Groq → CF → Gemini)</option>
                 <option value="groq">Groq</option>
+                <option value="cloudflare">Cloudflare AI</option>
                 <option value="gemini">Gemini</option>
               </select>
               {messages.length > 0 && (
@@ -367,7 +368,7 @@ export function AiChatDrawer({
               <div className="ai-chat-messages">
                 {messages.length === 0 ? (
                   <div className="ai-chat-empty">
-                    <p>Hỏi nhanh bất cứ điều gì — mặc định chạy Groq siêu tốc và tự dự phòng sang Gemini nếu chạm hạn mức.</p>
+                    <p>Hỏi nhanh bất cứ điều gì — mặc định chạy Groq / Cloudflare AI trước và chỉ dự phòng sang Gemini cuối cùng.</p>
                     <div className="ai-chat-suggestions">
                       {[
                         'Gợi ý kế hoạch làm việc tập trung 2 tiếng tới',

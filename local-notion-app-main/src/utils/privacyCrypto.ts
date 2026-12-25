@@ -14,6 +14,7 @@ const GH_TOKEN_STORAGE_KEY = 'local_notion_gh_pat_e2ee_v1';
 const AI_KEY_STORAGE_KEYS = {
   gemini: 'local_notion_gemini_key_e2ee_v1',
   groq: 'local_notion_groq_key_e2ee_v1',
+  cloudflare: 'local_notion_cloudflare_key_e2ee_v1',
 } as const;
 
 export type AiKeyProvider = keyof typeof AI_KEY_STORAGE_KEYS;
@@ -84,6 +85,7 @@ export async function resetPrivacyPinAndClearLocked(): Promise<void> {
   localStorage.removeItem(GH_TOKEN_STORAGE_KEY);
   localStorage.removeItem(AI_KEY_STORAGE_KEYS.gemini);
   localStorage.removeItem(AI_KEY_STORAGE_KEYS.groq);
+  localStorage.removeItem(AI_KEY_STORAGE_KEYS.cloudflare);
 
   await db.journals
     .toCollection()

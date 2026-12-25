@@ -248,8 +248,9 @@ export function PageAiAssistant({
                 }
                 aria-label="Chọn nhà cung cấp AI cho tài liệu"
               >
-                <option value="auto">Tự động (Groq → Gemini)</option>
+                <option value="auto">Tự động (Groq → CF → Gemini)</option>
                 <option value="groq">Groq</option>
+                <option value="cloudflare">Cloudflare AI</option>
                 <option value="gemini">Gemini</option>
               </select>
               <button

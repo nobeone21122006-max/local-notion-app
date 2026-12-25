@@ -206,9 +206,10 @@ export function JournalAiPanel({
           onChange={(e) => setProviderChoice(e.target.value as AiRouteChoice)}
           aria-label="Chọn nhà cung cấp AI cho Nhật ký"
         >
-          <option value="auto">Tự động (Gemini → Groq)</option>
-          <option value="gemini">Gemini</option>
+          <option value="auto">Tự động (CF → Groq → Gemini)</option>
+          <option value="cloudflare">Cloudflare AI</option>
           <option value="groq">Groq</option>
+          <option value="gemini">Gemini</option>
         </select>
       </div>
 

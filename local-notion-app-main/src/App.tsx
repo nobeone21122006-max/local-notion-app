@@ -1276,7 +1276,7 @@ export default function App() {
                 )}
               </div>
 
-              <div className="settings-section-label">Trợ lý AI (Gemini Free &amp; Groq Free)</div>
+              <div className="settings-section-label">Trợ lý AI (Groq · Cloudflare AI · Gemini)</div>
               <AiSettingsWidget />
 
               <div className="settings-section-label">Google Drive Backup &amp; Kho tệp</div>

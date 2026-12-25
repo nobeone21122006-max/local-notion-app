@@ -898,3 +898,10 @@
 .ai-send-btn.stop {
   background: #dc2626;
 }
+
+.ai-worker-guide {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-top: 4px;
+}
