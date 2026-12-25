@@ -371,14 +371,20 @@ export function AiSettingsWidget() {
           prefs.cloudflareModel,
           { cloudflareWorkerUrl: cleanUrl }
         );
-        updatePrefs((p) => ({ ...p, cloudflareWorkerUrl: cleanUrl }));
+        updatePrefs((p) => ({
+          ...p,
+          cloudflareWorkerUrl: cleanUrl,
+          cloudflareModel: res.resolvedModel || p.cloudflareModel,
+        }));
         if (privacyKey) {
           await saveEncryptedAiKey(privacyKey, 'cloudflare', cfKeyInput);
         }
         setCfHasSaved(true);
         setCfTest({
           status: 'ok',
-          message: `Kết nối Cloudflare AI thành công (${res.latencyMs}ms · ${res.resolvedModel}) · Đã lưu.`,
+          message: res.autoSwitched
+            ? `Kết nối thành công (${res.latencyMs}ms) · Model cũ đã ngừng, đã tự chuyển sang "${res.resolvedModel}" & lưu.`
+            : `Kết nối Cloudflare AI thành công (${res.latencyMs}ms · ${res.resolvedModel}) · Đã lưu.`,
         });
         setUsage(getDailyAiUsage());
       } catch (err) {

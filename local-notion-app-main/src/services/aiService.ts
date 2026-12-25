@@ -84,24 +84,24 @@ export const CLOUDFLARE_MODEL_PRESETS: AiModelPreset[] = [
     note: 'Thông minh, chạy FP8 siêu nhanh trên Edge (Free)',
   },
   {
-    id: '@cf/meta/llama-3.1-8b-instruct-fast',
-    label: 'Llama 3.1 8B Fast',
-    note: 'Siêu nhẹ, tiết kiệm 10.000 Neurons/ngày (Free)',
-  },
-  {
     id: '@cf/meta/llama-4-scout-17b-16e-instruct',
     label: 'Llama 4 Scout 17B',
     note: 'Thế hệ mới, cân bằng tốc độ & chất lượng (Free)',
   },
   {
-    id: '@cf/google/gemma-3-12b-it',
-    label: 'Gemma 3 12B',
-    note: 'Tiếng Việt mượt, gọn nhẹ (Free)',
+    id: '@cf/google/gemma-4-26b-a4b-it',
+    label: 'Gemma 4 26B',
+    note: 'Tiếng Việt mượt, context 256k (Free)',
   },
   {
-    id: '@cf/qwen/qwen2.5-72b-instruct',
-    label: 'Qwen 2.5 72B',
-    note: 'Đa ngôn ngữ & lập luận tốt (Free)',
+    id: '@cf/qwen/qwen3.8-27b',
+    label: 'Qwen 3.8 27B',
+    note: 'Đa ngôn ngữ, viết & lập luận tốt (Free)',
+  },
+  {
+    id: '@cf/meta/llama-3.1-8b-instruct-fast',
+    label: 'Llama 3.1 8B Fast',
+    note: 'Siêu nhẹ, tiết kiệm 10.000 Neurons/ngày (Free)',
   },
 ];
 
@@ -227,8 +227,8 @@ export function validateApiKeyFormat(
     return 'API key / Secret không được chứa khoảng trắng hoặc xuống dòng.';
   }
   if (provider === 'cloudflare') {
-    if (key.length < 6) {
-      return 'Token / Secret Cloudflare quá ngắn (tối thiểu 6 ký tự).';
+    if (key.length < 4) {
+      return 'Token / Secret Cloudflare quá ngắn (tối thiểu 4 ký tự).';
     }
     return null;
   }
@@ -488,7 +488,9 @@ function mapHttpError(
   if (status >= 500) {
     return new AiServiceError(
       'SERVER_ERROR',
-      `${name} đang quá tải hoặc gặp sự cố tạm thời (${status}).`,
+      `${name} đang quá tải hoặc gặp sự cố tạm thời (${status}${
+        safeDetail ? `: ${safeDetail}` : ''
+      }).`,
       { provider, status, retryable: true }
     );
   }
@@ -1373,25 +1375,42 @@ export async function testAiProviderConnection(
         'Vui lòng nhập Cloudflare Worker URL (khuyên dùng) hoặc Account ID + API Token.'
       );
     }
-    const startedAt = performance.now();
-    const reply = await callCloudflareOnce({
-      apiKey: cleanKey,
-      workerUrl,
-      accountId,
-      model,
-      messages: [{ role: 'user', content: 'Trả lời đúng 2 từ: "Kết nối OK"' }],
-      temperature: 0,
-      maxOutputTokens: 20,
-    });
-    const latencyMs = Math.round(performance.now() - startedAt);
-    return {
-      ok: true,
-      latencyMs,
-      reply: reply.trim() || 'OK',
-      availableModels: CLOUDFLARE_MODEL_PRESETS.map((m) => m.id),
-      resolvedModel: model,
-      autoSwitched: false,
-    };
+    const cfCandidates = Array.from(
+      new Set([model, ...CLOUDFLARE_MODEL_PRESETS.map((m) => m.id)])
+    );
+    let lastCfErr: unknown = null;
+    for (const candidateModel of cfCandidates) {
+      const startedAt = performance.now();
+      try {
+        const reply = await callCloudflareOnce({
+          apiKey: cleanKey,
+          workerUrl,
+          accountId,
+          model: candidateModel,
+          messages: [{ role: 'user', content: 'Trả lời đúng 2 từ: "Kết nối OK"' }],
+          temperature: 0,
+          maxOutputTokens: 20,
+        });
+        const latencyMs = Math.round(performance.now() - startedAt);
+        return {
+          ok: true,
+          latencyMs,
+          reply: reply.trim() || 'OK',
+          availableModels: CLOUDFLARE_MODEL_PRESETS.map((m) => m.id),
+          resolvedModel: candidateModel,
+          autoSwitched: candidateModel !== model,
+        };
+      } catch (err) {
+        lastCfErr = err;
+        if (err instanceof AiServiceError && err.code === 'MODEL_NOT_FOUND') {
+          continue;
+        }
+        throw err;
+      }
+    }
+    throw lastCfErr instanceof Error
+      ? lastCfErr
+      : new AiServiceError('MODEL_NOT_FOUND', 'Không tìm thấy model Cloudflare AI khả dụng.');
   }
 
   if (!cleanKey) {
