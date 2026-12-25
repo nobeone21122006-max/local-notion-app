@@ -11,6 +11,12 @@ import {
 
 export const PRIVACY_CONFIG_ID = 'privacy_pin';
 const GH_TOKEN_STORAGE_KEY = 'local_notion_gh_pat_e2ee_v1';
+const AI_KEY_STORAGE_KEYS = {
+  gemini: 'local_notion_gemini_key_e2ee_v1',
+  groq: 'local_notion_groq_key_e2ee_v1',
+} as const;
+
+export type AiKeyProvider = keyof typeof AI_KEY_STORAGE_KEYS;
 
 // Lưu khóa giải mã trong RAM của phiên hiện tại (mất ngay khi F5 hoặc bấm Khóa lại)
 let sessionPrivacyKey: CryptoKey | null = null;
@@ -76,6 +82,8 @@ export async function resetPrivacyPinAndClearLocked(): Promise<void> {
   sessionPrivacyKey = null;
   await db.vaultConfig.delete(PRIVACY_CONFIG_ID);
   localStorage.removeItem(GH_TOKEN_STORAGE_KEY);
+  localStorage.removeItem(AI_KEY_STORAGE_KEYS.gemini);
+  localStorage.removeItem(AI_KEY_STORAGE_KEYS.groq);
 
   await db.journals
     .toCollection()
@@ -149,4 +157,43 @@ export async function loadEncryptedGithubToken(
 
 export function clearEncryptedGithubToken(): void {
   localStorage.removeItem(GH_TOKEN_STORAGE_KEY);
+}
+
+// --- Lưu AI API Keys (Gemini / Groq) đã mã hóa AES-256-GCM bằng Privacy PIN (chỉ lưu cục bộ, không đồng bộ Cloud) ---
+export function hasEncryptedAiKey(provider: AiKeyProvider): boolean {
+  return Boolean(localStorage.getItem(AI_KEY_STORAGE_KEYS[provider]));
+}
+
+export async function saveEncryptedAiKey(
+  key: CryptoKey,
+  provider: AiKeyProvider,
+  apiKey: string
+): Promise<void> {
+  const clean = apiKey.trim();
+  const storageKey = AI_KEY_STORAGE_KEYS[provider];
+  if (!clean) {
+    localStorage.removeItem(storageKey);
+    return;
+  }
+  const enc = await encryptText(key, clean);
+  localStorage.setItem(storageKey, JSON.stringify(enc));
+}
+
+export async function loadEncryptedAiKey(
+  key: CryptoKey,
+  provider: AiKeyProvider
+): Promise<string | null> {
+  const raw = localStorage.getItem(AI_KEY_STORAGE_KEYS[provider]);
+  if (!raw) return null;
+  try {
+    const parsed = JSON.parse(raw) as { iv: string; ciphertext: string };
+    if (!parsed?.iv || !parsed?.ciphertext) return null;
+    return await decryptText(key, parsed.iv, parsed.ciphertext);
+  } catch {
+    return null;
+  }
+}
+
+export function clearEncryptedAiKey(provider: AiKeyProvider): void {
+  localStorage.removeItem(AI_KEY_STORAGE_KEYS[provider]);
 }

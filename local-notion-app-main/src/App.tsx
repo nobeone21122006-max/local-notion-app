@@ -16,6 +16,9 @@ import { CrmView } from './components/CrmView';
 import { WhiteboardView } from './components/WhiteboardView';
 import { InsightsView } from './components/InsightsView';
 import { WikiLinksBar } from './components/WikiLinksBar';
+import { AiSettingsWidget } from './components/AiSettingsWidget';
+import { PageAiAssistant } from './components/PageAiAssistant';
+import { AiChatDrawer } from './components/AiChatDrawer';
 import { findBacklinksForTitle, type LinkTarget } from './utils/backlinks';
 import { useState, useEffect, useRef, useMemo, useCallback } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
@@ -95,6 +98,7 @@ export default function App() {
   const [sidebarOpen, setSidebarOpen] = useState(true);
   const [quickCaptureOpen, setQuickCaptureOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [aiChatOpen, setAiChatOpen] = useState(false);
   const [mobileMoreOpen, setMobileMoreOpen] = useState(false);
   const [mobileSearchOpen, setMobileSearchOpen] = useState(false);
   const [mobilePageMetaOpen, setMobilePageMetaOpen] = useState(false);
@@ -162,6 +166,11 @@ export default function App() {
 
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === 'a') {
+        e.preventDefault();
+        setAiChatOpen((prev) => !prev);
+        return;
+      }
       if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === 'k') {
         e.preventDefault();
         setQuickCaptureOpen((prev) => !prev);
@@ -178,6 +187,7 @@ export default function App() {
       }
       if (e.key === 'Escape') {
         setSettingsOpen(false);
+        setAiChatOpen(false);
         setMobileMoreOpen(false);
         setMobileSearchOpen(false);
       }
@@ -808,6 +818,7 @@ export default function App() {
           <JournalView
             onJumpTarget={handleJumpTarget}
             onCreatePageFromLink={(title) => void handleCreatePageFromLink(title)}
+            onOpenAiSettings={() => setSettingsOpen(true)}
           />
         ) : activeView === 'planner' ? (
           <PlannerView />
@@ -967,6 +978,34 @@ export default function App() {
                   </div>
                 </div>
 
+                {activePage.id && (
+                  <PageAiAssistant
+                    pageId={activePage.id}
+                    pageTitle={titleDraft || activePage.title}
+                    pageSummary={summaryDraft}
+                    pageTags={activePage.tags || []}
+                    onApplySummary={(nextSummary) => {
+                      setSummaryDraft(nextSummary);
+                      if (activePage.id) {
+                        void db.pages.update(activePage.id, {
+                          summary: nextSummary,
+                          updatedAt: Date.now(),
+                        });
+                      }
+                    }}
+                    onAddTags={(newTags) => {
+                      if (!activePage.id) return;
+                      const current = activePage.tags || [];
+                      const merged = Array.from(new Set([...current, ...newTags]));
+                      void db.pages.update(activePage.id, {
+                        tags: merged,
+                        updatedAt: Date.now(),
+                      });
+                    }}
+                    onOpenSettings={() => setSettingsOpen(true)}
+                  />
+                )}
+
                 {/* Dòng tóm tắt ngắn hỗ trợ gõ [[Tên]] để nối chéo tài liệu */}
                 <div className="page-summary-row">
                   <input
@@ -1055,6 +1094,34 @@ export default function App() {
         )}
       </main>
       <FloatingFocusBar theme={theme} />
+      <AiChatDrawer
+        isOpen={aiChatOpen}
+        onToggle={() => setAiChatOpen((v) => !v)}
+        onClose={() => setAiChatOpen(false)}
+        onOpenSettings={() => {
+          setAiChatOpen(false);
+          setSettingsOpen(true);
+        }}
+        contextLabel={
+          activeView === 'page' && activePage
+            ? `Tài liệu: ${titleDraft || activePage.title}`
+            : undefined
+        }
+        contextText={
+          activeView === 'page' && activePage
+            ? [
+                `Tiêu đề: ${titleDraft || activePage.title}`,
+                summaryDraft ? `Tóm tắt: ${summaryDraft}` : '',
+                activePage.tags?.length
+                  ? `Tags: ${activePage.tags.join(', ')}`
+                  : '',
+              ]
+                .filter(Boolean)
+                .join('\n')
+            : undefined
+        }
+        isMobile={isMobile}
+      />
       <QuickCaptureModal
         isOpen={quickCaptureOpen}
         onClose={() => setQuickCaptureOpen(false)}
@@ -1208,6 +1275,9 @@ export default function App() {
                   </button>
                 )}
               </div>
+
+              <div className="settings-section-label">Trợ lý AI (Gemini Free &amp; Groq Free)</div>
+              <AiSettingsWidget />
 
               <div className="settings-section-label">Google Drive Backup &amp; Kho tệp</div>
               <DriveSyncWidget />

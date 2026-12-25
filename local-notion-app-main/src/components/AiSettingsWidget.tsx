@@ -1,0 +1,686 @@
+// src/components/AiSettingsWidget.tsx
+// Quản lý Gemini Free & Groq Free API Keys được mã hóa AES-256-GCM bằng Privacy PIN,
+// kiểm tra kết nối, chọn model và cấu hình chia task thông minh tránh hết hạn mức token.
+
+import React, { useEffect, useState } from 'react';
+import { useLiveQuery } from 'dexie-react-hooks';
+import {
+  Sparkles,
+  Lock,
+  KeyRound,
+  CheckCircle2,
+  AlertTriangle,
+  Eye,
+  EyeOff,
+  Trash2,
+  RefreshCw,
+  ExternalLink,
+  ShieldCheck,
+  Split,
+} from 'lucide-react';
+import { db } from '../db';
+import {
+  clearEncryptedAiKey,
+  getSessionPrivacyKey,
+  hasEncryptedAiKey,
+  loadEncryptedAiKey,
+  lockPrivacySession,
+  PRIVACY_CONFIG_ID,
+  saveEncryptedAiKey,
+  setupPrivacyPin,
+  subscribePrivacyLock,
+  unlockPrivacyPin,
+} from '../utils/privacyCrypto';
+import {
+  AI_TASK_LABELS,
+  GEMINI_MODEL_PRESETS,
+  GROQ_MODEL_PRESETS,
+  getAiPreferences,
+  getDailyAiUsage,
+  saveAiPreferences,
+  testAiProviderConnection,
+  validateApiKeyFormat,
+  type AiPreferences,
+  type AiProvider,
+  type AiRouteChoice,
+  type AiTaskType,
+} from '../services/aiService';
+
+const CUSTOM_MODEL_VALUE = '__custom__';
+
+interface ProviderTestState {
+  status: 'idle' | 'testing' | 'ok' | 'error';
+  message?: string;
+}
+
+export function AiSettingsWidget() {
+  const privacyConfig = useLiveQuery(() =>
+    db.vaultConfig.get(PRIVACY_CONFIG_ID)
+  );
+  const [privacyKey, setPrivacyKey] = useState<CryptoKey | null>(() =>
+    getSessionPrivacyKey()
+  );
+
+  // PIN unlock / setup state
+  const [pinInput, setPinInput] = useState('');
+  const [pinConfirm, setPinConfirm] = useState('');
+  const [pinError, setPinError] = useState<string | null>(null);
+
+  // Keys state (chỉ giữ trong state khi phiên đã mở khóa PIN)
+  const [geminiHasSaved, setGeminiHasSaved] = useState(() =>
+    hasEncryptedAiKey('gemini')
+  );
+  const [groqHasSaved, setGroqHasSaved] = useState(() =>
+    hasEncryptedAiKey('groq')
+  );
+  const [geminiKeyInput, setGeminiKeyInput] = useState('');
+  const [groqKeyInput, setGroqKeyInput] = useState('');
+  const [showGeminiKey, setShowGeminiKey] = useState(false);
+  const [showGroqKey, setShowGroqKey] = useState(false);
+  const [geminiLiveModels, setGeminiLiveModels] = useState<string[]>([]);
+  const [groqLiveModels, setGroqLiveModels] = useState<string[]>([]);
+
+  const [prefs, setPrefs] = useState<AiPreferences>(() => getAiPreferences());
+  const [customGeminiModel, setCustomGeminiModel] = useState('');
+  const [customGroqModel, setCustomGroqModel] = useState('');
+
+  const [geminiTest, setGeminiTest] = useState<ProviderTestState>({
+    status: 'idle',
+  });
+  const [groqTest, setGroqTest] = useState<ProviderTestState>({
+    status: 'idle',
+  });
+  const [notice, setNotice] = useState<string | null>(null);
+  const [usage, setUsage] = useState(() => getDailyAiUsage());
+
+  useEffect(() => {
+    return subscribePrivacyLock(() => {
+      const next = getSessionPrivacyKey();
+      setPrivacyKey(next);
+      if (!next) {
+        setGeminiKeyInput('');
+        setGroqKeyInput('');
+        setShowGeminiKey(false);
+        setShowGroqKey(false);
+      }
+    });
+  }, []);
+
+  // Giải mã các API key đã lưu khi phiên đã mở khóa PIN
+  useEffect(() => {
+    let cancelled = false;
+    setGeminiHasSaved(hasEncryptedAiKey('gemini'));
+    setGroqHasSaved(hasEncryptedAiKey('groq'));
+    setUsage(getDailyAiUsage());
+
+    if (!privacyKey) return;
+
+    (async () => {
+      const [gKey, qKey] = await Promise.all([
+        loadEncryptedAiKey(privacyKey, 'gemini'),
+        loadEncryptedAiKey(privacyKey, 'groq'),
+      ]);
+      if (!cancelled) {
+        setGeminiKeyInput(gKey || '');
+        setGroqKeyInput(qKey || '');
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [privacyKey]);
+
+  const updatePrefs = (updater: (prev: AiPreferences) => AiPreferences) => {
+    setPrefs((prev) => {
+      const next = updater(prev);
+      saveAiPreferences(next);
+      return next;
+    });
+  };
+
+  const handlePinSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setPinError(null);
+    try {
+      if (!privacyConfig) {
+        if (pinInput !== pinConfirm) {
+          setPinError('Mã PIN xác nhận không khớp.');
+          return;
+        }
+        await setupPrivacyPin(pinInput);
+      } else {
+        await unlockPrivacyPin(pinInput);
+      }
+      setPinInput('');
+      setPinConfirm('');
+    } catch (err) {
+      setPinError(err instanceof Error ? err.message : 'Lỗi xác thực mã PIN.');
+    }
+  };
+
+  const handleSaveKey = async (provider: AiProvider) => {
+    if (!privacyKey) return;
+    setNotice(null);
+    const rawValue = provider === 'gemini' ? geminiKeyInput : groqKeyInput;
+    const setTestState = provider === 'gemini' ? setGeminiTest : setGroqTest;
+
+    const validationErr = validateApiKeyFormat(provider, rawValue);
+    if (validationErr) {
+      setTestState({ status: 'error', message: validationErr });
+      return;
+    }
+
+    try {
+      await saveEncryptedAiKey(privacyKey, provider, rawValue);
+      const hasNow = hasEncryptedAiKey(provider);
+      if (provider === 'gemini') setGeminiHasSaved(hasNow);
+      else setGroqHasSaved(hasNow);
+
+      setTestState({
+        status: 'ok',
+        message: hasNow
+          ? 'Đã mã hóa AES-256-GCM và lưu an toàn trên thiết bị này.'
+          : 'Đã xóa API key khỏi trình duyệt.',
+      });
+      setNotice(null);
+    } catch (err) {
+      setTestState({
+        status: 'error',
+        message:
+          err instanceof Error ? err.message : 'Không thể mã hóa lưu API key.',
+      });
+    }
+  };
+
+  const handleClearKey = (provider: AiProvider) => {
+    clearEncryptedAiKey(provider);
+    if (provider === 'gemini') {
+      setGeminiKeyInput('');
+      setGeminiHasSaved(false);
+      setGeminiTest({ status: 'idle' });
+    } else {
+      setGroqKeyInput('');
+      setGroqHasSaved(false);
+      setGroqTest({ status: 'idle' });
+    }
+    setNotice(`Đã xóa API key ${provider === 'gemini' ? 'Gemini' : 'Groq'}.`);
+  };
+
+  const handleTestProvider = async (provider: AiProvider) => {
+    const keyVal = (
+      provider === 'gemini' ? geminiKeyInput : groqKeyInput
+    ).trim();
+    const modelVal =
+      provider === 'gemini' ? prefs.geminiModel : prefs.groqModel;
+    const setTestState = provider === 'gemini' ? setGeminiTest : setGroqTest;
+
+    if (!keyVal) {
+      setTestState({
+        status: 'error',
+        message: 'Hãy nhập API key trước khi kiểm tra kết nối.',
+      });
+      return;
+    }
+
+    setTestState({ status: 'testing', message: 'Đang kiểm tra kết nối...' });
+    try {
+      const res = await testAiProviderConnection(provider, keyVal, modelVal);
+      if (provider === 'gemini' && res.availableModels.length > 0) {
+        setGeminiLiveModels(res.availableModels);
+      } else if (provider === 'groq' && res.availableModels.length > 0) {
+        setGroqLiveModels(res.availableModels);
+      }
+
+      // Tự động lưu mã hóa luôn nếu kết nối thành công và đang mở khóa PIN
+      if (privacyKey) {
+        await saveEncryptedAiKey(privacyKey, provider, keyVal);
+        if (provider === 'gemini') setGeminiHasSaved(true);
+        else setGroqHasSaved(true);
+      }
+
+      setTestState({
+        status: 'ok',
+        message: `Kết nối thành công (${res.latencyMs}ms) · Đã lưu mã hóa E2EE.`,
+      });
+      setUsage(getDailyAiUsage());
+    } catch (err) {
+      setTestState({
+        status: 'error',
+        message:
+          err instanceof Error ? err.message : 'Kiểm tra kết nối thất bại.',
+      });
+    }
+  };
+
+  const geminiModelOptions = Array.from(
+    new Set([
+      ...GEMINI_MODEL_PRESETS.map((m) => m.id),
+      ...geminiLiveModels,
+      prefs.geminiModel,
+    ])
+  );
+  const groqModelOptions = Array.from(
+    new Set([
+      ...GROQ_MODEL_PRESETS.map((m) => m.id),
+      ...groqLiveModels,
+      prefs.groqModel,
+    ])
+  );
+
+  const isGeminiCustomOpen = customGeminiModel !== '';
+  const isGroqCustomOpen = customGroqModel !== '';
+
+  return (
+    <div className="ai-settings-card">
+      <div className="ai-settings-head">
+        <div className="ai-settings-title">
+          <Sparkles size={15} />
+          <span>Gemini Free + Groq Free (Chia task)</span>
+        </div>
+        <div className="ai-settings-badges">
+          <span className={`ai-pill-dot ${geminiHasSaved ? 'ready' : ''}`}>
+            Gemini {geminiHasSaved ? '✓' : '–'}
+          </span>
+          <span className={`ai-pill-dot ${groqHasSaved ? 'ready' : ''}`}>
+            Groq {groqHasSaved ? '✓' : '–'}
+          </span>
+          {privacyKey && (
+            <button
+              type="button"
+              className="ai-mini-link-btn"
+              onClick={lockPrivacySession}
+              title="Khóa phiên riêng tư (xóa khóa giải mã khỏi RAM)"
+            >
+              <KeyRound size={11} /> Khóa PIN
+            </button>
+          )}
+        </div>
+      </div>
+
+      <div className="ai-security-note">
+        <ShieldCheck size={13} />
+        <span>
+          API key được mã hóa <strong>AES-256-GCM</strong> bằng mã PIN riêng tư,
+          chỉ lưu cục bộ trên trình duyệt này và <strong>không bao giờ</strong>{' '}
+          đẩy lên GitHub hay Firebase Cloud.
+        </span>
+      </div>
+
+      {!privacyKey ? (
+        <form className="ai-pin-gate" onSubmit={handlePinSubmit}>
+          <div className="ai-pin-gate-title">
+            <Lock size={13} />
+            <span>
+              {!privacyConfig
+                ? 'Tạo mã PIN riêng tư (dùng chung với Nhật ký E2EE & CRM) để mã hóa API key:'
+                : 'Nhập mã PIN riêng tư để mở khóa & cấu hình API key:'}
+            </span>
+          </div>
+          <div className="ai-pin-gate-row">
+            <input
+              type="password"
+              className="modal-input"
+              placeholder={
+                !privacyConfig
+                  ? 'Tạo PIN (tối thiểu 4 ký tự)...'
+                  : 'Nhập mã PIN riêng tư...'
+              }
+              value={pinInput}
+              onChange={(e) => setPinInput(e.target.value)}
+              autoComplete="off"
+              required
+            />
+            {!privacyConfig && (
+              <input
+                type="password"
+                className="modal-input"
+                placeholder="Nhập lại mã PIN..."
+                value={pinConfirm}
+                onChange={(e) => setPinConfirm(e.target.value)}
+                autoComplete="off"
+                required
+              />
+            )}
+            <button type="submit" className="cal-btn primary">
+              {!privacyConfig ? 'Tạo PIN' : 'Mở khóa'}
+            </button>
+          </div>
+          {pinError && <div className="sim-warn">{pinError}</div>}
+        </form>
+      ) : (
+        <div className="ai-providers-stack">
+          {/* === GEMINI FREE === */}
+          <div className="ai-provider-box">
+            <div className="ai-provider-top">
+              <strong>1. Google Gemini (Free Tier)</strong>
+              <a
+                href="https://aistudio.google.com/apikey"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="ai-ext-link"
+              >
+                Lấy key miễn phí <ExternalLink size={11} />
+              </a>
+            </div>
+
+            <div className="ai-key-input-row">
+              <div className="ai-password-wrap">
+                <input
+                  type={showGeminiKey ? 'text' : 'password'}
+                  className="modal-input"
+                  placeholder="Dán Gemini API key (AIza...)..."
+                  value={geminiKeyInput}
+                  onChange={(e) => setGeminiKeyInput(e.target.value)}
+                  autoComplete="off"
+                  spellCheck={false}
+                />
+                <button
+                  type="button"
+                  className="ai-eye-btn"
+                  onClick={() => setShowGeminiKey((v) => !v)}
+                  aria-label={showGeminiKey ? 'Ẩn Gemini key' : 'Hiện Gemini key'}
+                >
+                  {showGeminiKey ? <EyeOff size={13} /> : <Eye size={13} />}
+                </button>
+              </div>
+              <button
+                type="button"
+                className="cal-btn primary"
+                onClick={() => void handleSaveKey('gemini')}
+              >
+                Lưu
+              </button>
+              <button
+                type="button"
+                className="cal-btn"
+                disabled={geminiTest.status === 'testing'}
+                onClick={() => void handleTestProvider('gemini')}
+                title="Gửi thử 1 tin nhắn ngắn để kiểm tra key và tải danh sách model"
+              >
+                <RefreshCw
+                  size={12}
+                  className={geminiTest.status === 'testing' ? 'ai-spin' : ''}
+                />{' '}
+                Test
+              </button>
+              {geminiHasSaved && (
+                <button
+                  type="button"
+                  className="icon-btn"
+                  onClick={() => handleClearKey('gemini')}
+                  title="Xóa Gemini API key"
+                  aria-label="Xóa Gemini API key"
+                >
+                  <Trash2 size={13} />
+                </button>
+              )}
+            </div>
+
+            <div className="ai-model-row">
+              <label htmlFor="ai-gemini-model">Model:</label>
+              <select
+                id="ai-gemini-model"
+                className="task-mini-select"
+                value={isGeminiCustomOpen ? CUSTOM_MODEL_VALUE : prefs.geminiModel}
+                onChange={(e) => {
+                  const val = e.target.value;
+                  if (val === CUSTOM_MODEL_VALUE) {
+                    setCustomGeminiModel(prefs.geminiModel);
+                  } else {
+                    setCustomGeminiModel('');
+                    updatePrefs((p) => ({ ...p, geminiModel: val }));
+                  }
+                }}
+              >
+                {geminiModelOptions.map((id) => {
+                  const preset = GEMINI_MODEL_PRESETS.find((p) => p.id === id);
+                  return (
+                    <option key={id} value={id}>
+                      {preset ? `${preset.label} — ${preset.note}` : id}
+                    </option>
+                  );
+                })}
+                <option value={CUSTOM_MODEL_VALUE}>+ Tự nhập mã model...</option>
+              </select>
+            </div>
+
+            {isGeminiCustomOpen && (
+              <div className="ai-custom-model-row">
+                <input
+                  type="text"
+                  className="modal-input"
+                  placeholder="vd: gemini-2.5-flash"
+                  value={customGeminiModel}
+                  onChange={(e) => setCustomGeminiModel(e.target.value)}
+                />
+                <button
+                  type="button"
+                  className="cal-btn primary"
+                  onClick={() => {
+                    const clean = customGeminiModel.trim();
+                    if (clean) {
+                      updatePrefs((p) => ({ ...p, geminiModel: clean }));
+                    }
+                    setCustomGeminiModel('');
+                  }}
+                >
+                  Áp dụng
+                </button>
+              </div>
+            )}
+
+            {geminiTest.message && (
+              <div
+                className={`ai-status-msg ${
+                  geminiTest.status === 'error'
+                    ? 'error'
+                    : geminiTest.status === 'ok'
+                    ? 'ok'
+                    : ''
+                }`}
+              >
+                {geminiTest.status === 'ok' && <CheckCircle2 size={12} />}
+                {geminiTest.status === 'error' && <AlertTriangle size={12} />}
+                <span>{geminiTest.message}</span>
+              </div>
+            )}
+          </div>
+
+          {/* === GROQ FREE === */}
+          <div className="ai-provider-box">
+            <div className="ai-provider-top">
+              <strong>2. Groq Cloud (Free Tier — Siêu tốc)</strong>
+              <a
+                href="https://console.groq.com/keys"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="ai-ext-link"
+              >
+                Lấy key miễn phí <ExternalLink size={11} />
+              </a>
+            </div>
+
+            <div className="ai-key-input-row">
+              <div className="ai-password-wrap">
+                <input
+                  type={showGroqKey ? 'text' : 'password'}
+                  className="modal-input"
+                  placeholder="Dán Groq API key (gsk_...)..."
+                  value={groqKeyInput}
+                  onChange={(e) => setGroqKeyInput(e.target.value)}
+                  autoComplete="off"
+                  spellCheck={false}
+                />
+                <button
+                  type="button"
+                  className="ai-eye-btn"
+                  onClick={() => setShowGroqKey((v) => !v)}
+                  aria-label={showGroqKey ? 'Ẩn Groq key' : 'Hiện Groq key'}
+                >
+                  {showGroqKey ? <EyeOff size={13} /> : <Eye size={13} />}
+                </button>
+              </div>
+              <button
+                type="button"
+                className="cal-btn primary"
+                onClick={() => void handleSaveKey('groq')}
+              >
+                Lưu
+              </button>
+              <button
+                type="button"
+                className="cal-btn"
+                disabled={groqTest.status === 'testing'}
+                onClick={() => void handleTestProvider('groq')}
+                title="Gửi thử 1 tin nhắn ngắn để kiểm tra key Groq và tải danh sách model"
+              >
+                <RefreshCw
+                  size={12}
+                  className={groqTest.status === 'testing' ? 'ai-spin' : ''}
+                />{' '}
+                Test
+              </button>
+              {groqHasSaved && (
+                <button
+                  type="button"
+                  className="icon-btn"
+                  onClick={() => handleClearKey('groq')}
+                  title="Xóa Groq API key"
+                  aria-label="Xóa Groq API key"
+                >
+                  <Trash2 size={13} />
+                </button>
+              )}
+            </div>
+
+            <div className="ai-model-row">
+              <label htmlFor="ai-groq-model">Model:</label>
+              <select
+                id="ai-groq-model"
+                className="task-mini-select"
+                value={isGroqCustomOpen ? CUSTOM_MODEL_VALUE : prefs.groqModel}
+                onChange={(e) => {
+                  const val = e.target.value;
+                  if (val === CUSTOM_MODEL_VALUE) {
+                    setCustomGroqModel(prefs.groqModel);
+                  } else {
+                    setCustomGroqModel('');
+                    updatePrefs((p) => ({ ...p, groqModel: val }));
+                  }
+                }}
+              >
+                {groqModelOptions.map((id) => {
+                  const preset = GROQ_MODEL_PRESETS.find((p) => p.id === id);
+                  return (
+                    <option key={id} value={id}>
+                      {preset ? `${preset.label} — ${preset.note}` : id}
+                    </option>
+                  );
+                })}
+                <option value={CUSTOM_MODEL_VALUE}>+ Tự nhập mã model...</option>
+              </select>
+            </div>
+
+            {isGroqCustomOpen && (
+              <div className="ai-custom-model-row">
+                <input
+                  type="text"
+                  className="modal-input"
+                  placeholder="vd: llama-3.3-70b-versatile"
+                  value={customGroqModel}
+                  onChange={(e) => setCustomGroqModel(e.target.value)}
+                />
+                <button
+                  type="button"
+                  className="cal-btn primary"
+                  onClick={() => {
+                    const clean = customGroqModel.trim();
+                    if (clean) {
+                      updatePrefs((p) => ({ ...p, groqModel: clean }));
+                    }
+                    setCustomGroqModel('');
+                  }}
+                >
+                  Áp dụng
+                </button>
+              </div>
+            )}
+
+            {groqTest.message && (
+              <div
+                className={`ai-status-msg ${
+                  groqTest.status === 'error'
+                    ? 'error'
+                    : groqTest.status === 'ok'
+                    ? 'ok'
+                    : ''
+                }`}
+              >
+                {groqTest.status === 'ok' && <CheckCircle2 size={12} />}
+                {groqTest.status === 'error' && <AlertTriangle size={12} />}
+                <span>{groqTest.message}</span>
+              </div>
+            )}
+          </div>
+
+          {/* === CHIA TASK & TỰ ĐỘNG DỰ PHÒNG === */}
+          <div className="ai-routing-box">
+            <div className="ai-routing-head">
+              <span className="ai-routing-title">
+                <Split size={13} /> Chia task chống hết token
+              </span>
+              <span className="ai-usage-chip" title="Số lượt gọi thành công hôm nay">
+                Hôm nay: Gemini {usage.gemini} · Groq {usage.groq}
+              </span>
+            </div>
+
+            <label className="ai-fallback-toggle">
+              <input
+                type="checkbox"
+                checked={prefs.autoFallback}
+                onChange={(e) =>
+                  updatePrefs((p) => ({ ...p, autoFallback: e.target.checked }))
+                }
+              />
+              <span>
+                Tự động chuyển sang model còn lại khi chạm giới hạn (429) hoặc
+                lỗi mạng
+              </span>
+            </label>
+
+            <div className="ai-routing-grid">
+              {(['journal_reflect', 'page_assist', 'chat'] as AiTaskType[]).map(
+                (taskKey) => (
+                  <div key={taskKey} className="ai-routing-row">
+                    <div className="ai-routing-meta">
+                      <span>{AI_TASK_LABELS[taskKey].title}</span>
+                      <small>{AI_TASK_LABELS[taskKey].autoDesc}</small>
+                    </div>
+                    <select
+                      className="task-mini-select"
+                      value={prefs.taskRouting[taskKey]}
+                      onChange={(e) => {
+                        const choice = e.target.value as AiRouteChoice;
+                        updatePrefs((p) => ({
+                          ...p,
+                          taskRouting: { ...p.taskRouting, [taskKey]: choice },
+                        }));
+                      }}
+                    >
+                      <option value="auto">Tự động (chia tải)</option>
+                      <option value="gemini">Ưu tiên Gemini</option>
+                      <option value="groq">Ưu tiên Groq</option>
+                    </select>
+                  </div>
+                )
+              )}
+            </div>
+          </div>
+
+          {notice && <div className="ai-status-msg ok">{notice}</div>}
+        </div>
+      )}
+    </div>
+  );
+}

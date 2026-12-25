@@ -38,6 +38,7 @@ import {
   unlockPrivacyPin,
 } from '../utils/privacyCrypto';
 import { WikiLinksBar } from './WikiLinksBar';
+import { JournalAiPanel } from './JournalAiPanel';
 import { buildAllLinkTargets, type LinkTarget } from '../utils/backlinks';
 import { useIsMobile } from '../hooks/useIsMobile';
 
@@ -46,11 +47,13 @@ const SCALE_5 = [1, 2, 3, 4, 5];
 interface JournalViewProps {
   onJumpTarget?: (target: LinkTarget) => void;
   onCreatePageFromLink?: (title: string) => void;
+  onOpenAiSettings?: () => void;
 }
 
 export function JournalView({
   onJumpTarget,
   onCreatePageFromLink,
+  onOpenAiSettings,
 }: JournalViewProps) {
   const entries = useLiveQuery(() =>
     db.journals.orderBy('date').reverse().toArray()
@@ -1374,6 +1377,43 @@ export function JournalView({
                     onCreatePageFromLink={onCreatePageFromLink}
                   />
                 )}
+
+                <JournalAiPanel
+                  entry={activeEntry}
+                  highlights={displayHighlights}
+                  content={displayContent}
+                  onAppendHighlights={(text) => {
+                    if (!activeEntry.id) return;
+                    const cur = draftsRef.current.highlights.trim();
+                    const next = cur ? `${cur}\n${text}` : text;
+                    draftsRef.current.highlights = next;
+                    dirtyTextEntryIdRef.current = activeEntry.id;
+                    setHighlightsDraft(next);
+                    scheduleEntryTextSave(
+                      activeEntry.id,
+                      Boolean(activeEntry.isLocked),
+                      next,
+                      draftsRef.current.content,
+                      true
+                    );
+                  }}
+                  onAppendContent={(text) => {
+                    if (!activeEntry.id) return;
+                    const cur = draftsRef.current.content;
+                    const next = cur ? `${cur}${text}` : text.trimStart();
+                    draftsRef.current.content = next;
+                    dirtyTextEntryIdRef.current = activeEntry.id;
+                    setContentDraft(next);
+                    scheduleEntryTextSave(
+                      activeEntry.id,
+                      Boolean(activeEntry.isLocked),
+                      draftsRef.current.highlights,
+                      next,
+                      true
+                    );
+                  }}
+                  onOpenSettings={onOpenAiSettings}
+                />
               </>
             )}
           </div>
