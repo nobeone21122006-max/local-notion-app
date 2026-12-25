@@ -256,6 +256,14 @@ export function AiSettingsWidget() {
         setGroqLiveModels(res.availableModels);
       }
 
+      if (res.autoSwitched && res.resolvedModel) {
+        updatePrefs((p) =>
+          provider === 'gemini'
+            ? { ...p, geminiModel: res.resolvedModel }
+            : { ...p, groqModel: res.resolvedModel }
+        );
+      }
+
       // Tự động lưu mã hóa luôn nếu kết nối thành công và đang mở khóa PIN
       if (privacyKey) {
         await saveEncryptedAiKey(privacyKey, provider, keyVal);
@@ -265,7 +273,9 @@ export function AiSettingsWidget() {
 
       setTestState({
         status: 'ok',
-        message: `Kết nối thành công (${res.latencyMs}ms) · Đã lưu mã hóa E2EE.`,
+        message: res.autoSwitched
+          ? `Kết nối thành công (${res.latencyMs}ms) · Đã tự chọn model khả dụng "${res.resolvedModel}" & lưu E2EE.`
+          : `Kết nối thành công (${res.latencyMs}ms · ${res.resolvedModel}) · Đã lưu mã hóa E2EE.`,
       });
       setUsage(getDailyAiUsage());
     } catch (err) {
@@ -279,16 +289,16 @@ export function AiSettingsWidget() {
 
   const geminiModelOptions = Array.from(
     new Set([
-      ...GEMINI_MODEL_PRESETS.map((m) => m.id),
       ...geminiLiveModels,
       prefs.geminiModel,
+      ...GEMINI_MODEL_PRESETS.map((m) => m.id),
     ])
   );
   const groqModelOptions = Array.from(
     new Set([
-      ...GROQ_MODEL_PRESETS.map((m) => m.id),
       ...groqLiveModels,
       prefs.groqModel,
+      ...GROQ_MODEL_PRESETS.map((m) => m.id),
     ])
   );
 

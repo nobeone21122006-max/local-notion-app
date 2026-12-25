@@ -387,7 +387,9 @@ function mapHttpError(
   if (status === 404 || /not found|decommissioned|deprecated/i.test(safeDetail)) {
     return new AiServiceError(
       'MODEL_NOT_FOUND',
-      `${name}: Model đã chọn không khả dụng hoặc đã ngừng hỗ trợ. Hãy đổi model khác trong Cài đặt.`,
+      `${name}: Model đã chọn không khả dụng hoặc đã ngừng hỗ trợ (${status}${
+        safeDetail ? `: ${safeDetail}` : ''
+      }).`,
       { provider, status, retryable: false }
     );
   }
@@ -646,6 +648,14 @@ async function callGeminiOnce(params: {
     cachedAqEndpoint = firstEndpoint;
     return result;
   } catch (firstErr) {
+    // Nếu AI Studio báo MODEL_NOT_FOUND nghĩa là key AQ. HỢP LỆ trên AI Studio, chỉ sai tên model -> không che lỗi bằng 403 của Vertex
+    if (
+      firstEndpoint === 'aistudio' &&
+      firstErr instanceof AiServiceError &&
+      firstErr.code === 'MODEL_NOT_FOUND'
+    ) {
+      throw firstErr;
+    }
     if (
       firstErr instanceof AiServiceError &&
       (firstErr.code === 'INVALID_KEY' ||
@@ -945,10 +955,61 @@ export async function runAiTask(
         fallbackReason,
       };
     } catch (err) {
-      const aiErr =
+      let aiErr =
         err instanceof AiServiceError
           ? err
           : new AiServiceError('UNKNOWN', String(err), { provider });
+
+      // Nếu model đã lưu bị ngừng hỗ trợ (404), tự động dò model sống trên chính key này và thử lại ngay
+      if (aiErr.code === 'MODEL_NOT_FOUND') {
+        const liveModels: string[] = await fetchAvailableModels(
+          provider,
+          apiKey
+        ).catch(() => [] as string[]);
+        const replacement = pickBestFreeModel(
+          provider,
+          liveModels.filter((m) => m !== model)
+        );
+        if (replacement) {
+          options.onProviderSelected?.({
+            provider,
+            model: replacement,
+            usedFallback,
+          });
+          try {
+            const retryText = await callProviderWithRetry({
+              provider,
+              apiKey,
+              model: replacement,
+              systemInstruction: options.systemInstruction,
+              messages: options.messages,
+              temperature: options.temperature,
+              maxOutputTokens: options.maxOutputTokens,
+              onToken: options.onToken,
+              signal: options.signal,
+            });
+            const updatedPrefs = getAiPreferences();
+            if (provider === 'gemini') updatedPrefs.geminiModel = replacement;
+            else updatedPrefs.groqModel = replacement;
+            saveAiPreferences(updatedPrefs);
+            return {
+              text: retryText,
+              provider,
+              model: replacement,
+              usedFallback,
+              fallbackReason:
+                fallbackReason ||
+                `Model "${model}" không còn khả dụng, đã tự chuyển sang "${replacement}".`,
+            };
+          } catch (retryErr) {
+            aiErr =
+              retryErr instanceof AiServiceError
+                ? retryErr
+                : new AiServiceError('UNKNOWN', String(retryErr), { provider });
+          }
+        }
+      }
+
       lastError = aiErr;
 
       // User tự dừng thì không fallback
@@ -970,48 +1031,143 @@ export async function runAiTask(
   );
 }
 
+function scoreGeminiModel(id: string): number {
+  const lower = id.toLowerCase();
+  let score = 0;
+  // Ưu tiên dòng flash / flash-lite cho Free tier
+  if (lower.includes('flash-lite')) score += 80;
+  else if (lower.includes('flash')) score += 90;
+  else if (lower.includes('pro')) score += 40;
+
+  // Ưu tiên thế hệ mới hơn (4.x > 3.x > 2.5 > 2.0 > 1.5)
+  const verMatch = lower.match(/gemini-(\d+)(?:\.(\d+))?/);
+  if (verMatch) {
+    const major = Number(verMatch[1]) || 0;
+    const minor = Number(verMatch[2]) || 0;
+    score += major * 20 + minor * 2;
+  }
+
+  // Bản ổn định ưu tiên nhẹ hơn bản -exp / -001 cũ / thinking đặc thù
+  if (lower.includes('latest')) score += 5;
+  if (lower.includes('preview')) score -= 3;
+  if (lower.includes('exp')) score -= 10;
+  if (lower.includes('image') || lower.includes('audio') || lower.includes('tts')) {
+    score -= 200;
+  }
+  return score;
+}
+
+export function pickBestFreeModel(
+  provider: AiProvider,
+  availableModels: string[]
+): string | null {
+  if (!availableModels.length) return null;
+  if (provider === 'gemini') {
+    const sorted = [...availableModels].sort(
+      (a, b) => scoreGeminiModel(b) - scoreGeminiModel(a)
+    );
+    return sorted[0] || null;
+  }
+  const preferredOrder = [
+    'llama-3.3-70b-versatile',
+    'llama-3.1-8b-instant',
+    'openai/gpt-oss-20b',
+    'qwen/qwen3-32b',
+  ];
+  for (const id of preferredOrder) {
+    if (availableModels.includes(id)) return id;
+  }
+  return availableModels[0] || null;
+}
+
 /**
  * Kiểm tra kết nối trực tiếp 1 provider + tải danh sách model đang hoạt động từ chính key của user.
+ * Nếu model đang chọn không có trên key (404), tự động chọn model Flash khả dụng mới nhất để test.
  */
 export async function testAiProviderConnection(
   provider: AiProvider,
   apiKey: string,
   model: string
-): Promise<{ ok: true; latencyMs: number; reply: string; availableModels: string[] }> {
+): Promise<{
+  ok: true;
+  latencyMs: number;
+  reply: string;
+  availableModels: string[];
+  resolvedModel: string;
+  autoSwitched: boolean;
+}> {
   const cleanKey = apiKey.trim();
   if (!cleanKey) {
     throw new AiServiceError('MISSING_KEY', 'Vui lòng nhập API key trước khi kiểm tra.');
   }
 
-  const startedAt = performance.now();
-  const reply =
-    provider === 'gemini'
-      ? await callGeminiOnce({
-          apiKey: cleanKey,
-          model,
-          messages: [{ role: 'user', content: 'Trả lời đúng 2 từ: "Kết nối OK"' }],
-          temperature: 0,
-          maxOutputTokens: 20,
-        })
-      : await callGroqOnce({
-          apiKey: cleanKey,
-          model,
-          messages: [{ role: 'user', content: 'Trả lời đúng 2 từ: "Kết nối OK"' }],
-          temperature: 0,
-          maxOutputTokens: 20,
-        });
+  // Tải danh sách model sống trước để không bị kẹt ở model đã ngừng hỗ trợ
+  const availableModels: string[] = await fetchAvailableModels(
+    provider,
+    cleanKey
+  ).catch(() => [] as string[]);
 
-  const latencyMs = Math.round(performance.now() - startedAt);
-  const availableModels = await fetchAvailableModels(provider, cleanKey).catch(
-    () => []
-  );
+  const candidates: string[] = [];
+  if (availableModels.length === 0 || availableModels.includes(model)) {
+    candidates.push(model);
+  }
+  const best = pickBestFreeModel(provider, availableModels);
+  if (best && !candidates.includes(best)) {
+    candidates.push(best);
+  }
+  for (const m of availableModels) {
+    if (!candidates.includes(m)) candidates.push(m);
+    if (candidates.length >= 4) break;
+  }
+  if (candidates.length === 0) {
+    candidates.push(model);
+  }
 
-  return {
-    ok: true,
-    latencyMs,
-    reply: reply.trim() || 'OK',
-    availableModels,
-  };
+  let lastErr: unknown = null;
+  for (const candidateModel of candidates) {
+    const startedAt = performance.now();
+    try {
+      const reply =
+        provider === 'gemini'
+          ? await callGeminiOnce({
+              apiKey: cleanKey,
+              model: candidateModel,
+              messages: [{ role: 'user', content: 'Trả lời đúng 2 từ: "Kết nối OK"' }],
+              temperature: 0,
+              maxOutputTokens: 20,
+            })
+          : await callGroqOnce({
+              apiKey: cleanKey,
+              model: candidateModel,
+              messages: [{ role: 'user', content: 'Trả lời đúng 2 từ: "Kết nối OK"' }],
+              temperature: 0,
+              maxOutputTokens: 20,
+            });
+
+      const latencyMs = Math.round(performance.now() - startedAt);
+      return {
+        ok: true,
+        latencyMs,
+        reply: reply.trim() || 'OK',
+        availableModels,
+        resolvedModel: candidateModel,
+        autoSwitched: candidateModel !== model,
+      };
+    } catch (err) {
+      lastErr = err;
+      if (
+        err instanceof AiServiceError &&
+        (err.code === 'MODEL_NOT_FOUND' || err.code === 'RATE_LIMITED')
+      ) {
+        continue;
+      }
+      throw err;
+    }
+  }
+
+  throw lastErr instanceof Error
+    ? lastErr
+    : new AiServiceError('UNKNOWN', 'Không tìm thấy model khả dụng trên API key này.');
 }
 
 export async function fetchAvailableModels(
@@ -1023,7 +1179,7 @@ export async function fetchAvailableModels(
 
   if (provider === 'gemini') {
     const res = await fetch(
-      'https://generativelanguage.googleapis.com/v1beta/models?pageSize=50',
+      'https://generativelanguage.googleapis.com/v1beta/models?pageSize=100',
       {
         headers: { 'x-goog-api-key': cleanKey },
       }
@@ -1031,16 +1187,21 @@ export async function fetchAvailableModels(
     if (!res.ok) return [];
     const data = await res.json();
     const list = Array.isArray(data?.models) ? data.models : [];
-    return list
+    const models: string[] = list
       .filter(
         (m: any) =>
           typeof m?.name === 'string' &&
           Array.isArray(m?.supportedGenerationMethods) &&
           m.supportedGenerationMethods.includes('generateContent') &&
-          /gemini/i.test(m.name)
+          /gemini/i.test(m.name) &&
+          !/embedding|imagen|veo|tts|audio|robotics|computer-use|lyria|aqa|image-generation/i.test(
+            m.name
+          )
       )
-      .map((m: any) => String(m.name).replace(/^models\//, ''))
-      .slice(0, 20);
+      .map((m: any) => String(m.name).replace(/^models\//, ''));
+    return models
+      .sort((a, b) => scoreGeminiModel(b) - scoreGeminiModel(a))
+      .slice(0, 30);
   }
 
   const res = await fetch('https://api.groq.com/openai/v1/models', {
@@ -1057,5 +1218,5 @@ export async function fetchAvailableModels(
     )
     .map((m: any) => String(m.id))
     .sort()
-    .slice(0, 25);
+    .slice(0, 30);
 }
