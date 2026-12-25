@@ -10,18 +10,14 @@ import {
   ArrowRight,
   Check,
   CalendarDays,
-  Target,
   FileText,
   GraduationCap,
   CheckCircle2,
   MoreHorizontal,
   Pencil,
   Play,
-  Timer,
   Users,
   Cake,
-  BarChart3,
-  Palette,
   Star,
   RefreshCw,
 } from 'lucide-react';
@@ -102,22 +98,8 @@ export function DashboardView({ onNavigate, onCreatePage, onJumpTarget, onCreate
     ) ?? [];
   const allPendingTasksCount =
     useLiveQuery(() => db.tasks.where('status').notEqual('done').count()) ?? 0;
-  const goals =
-    useLiveQuery(() => db.goals.orderBy('updatedAt').reverse().toArray()) ?? [];
   const pagesCount = useLiveQuery(() => db.pages.count()) ?? 0;
   const coursesCount = useLiveQuery(() => db.courses.count()) ?? 0;
-  const todayFocusSessions =
-    useLiveQuery(() => {
-      const startOfDay = new Date();
-      startOfDay.setHours(0, 0, 0, 0);
-      return db.focusSessions
-        .where('startedAt')
-        .aboveOrEqual(startOfDay.getTime())
-        .toArray();
-    }, [todayKey]) ?? [];
-  const todayFocusMinutes = Math.round(
-    todayFocusSessions.reduce((acc, s) => acc + (s.durationSec || 0), 0) / 60
-  );
 
   const quickNotes =
     useLiveQuery(() =>
@@ -316,21 +298,6 @@ export function DashboardView({ onNavigate, onCreatePage, onJumpTarget, onCreate
   const completedPlanCount = todayPlanItems.filter((i) => i.done).length;
   const firstPendingIndex = todayPlanItems.findIndex((i) => !i.done);
 
-  // Tiến độ lộ trình mục tiêu
-  const overallGoalPercent = useMemo(() => {
-    if (goals.length > 0) {
-      const totalPct = goals.reduce((acc, g) => {
-        const pct = g.targetValue > 0 ? (g.currentValue / g.targetValue) * 100 : 0;
-        return acc + Math.min(100, Math.max(0, pct));
-      }, 0);
-      return Math.round(totalPct / goals.length);
-    }
-    if (buildHabits.length > 0) {
-      return Math.round((doneHabitsCount / buildHabits.length) * 100);
-    }
-    return 0;
-  }, [goals, buildHabits.length, doneHabitsCount]);
-
   return (
     <div className="dashboard-wrapper">
       {/* TẦNG 1: Thẻ chào mừng & chuỗi điểm danh */}
@@ -514,18 +481,6 @@ export function DashboardView({ onNavigate, onCreatePage, onJumpTarget, onCreate
           </button>
 
           <button
-            className="dash-tile tile-peach"
-            onClick={() => onNavigate('planner')}
-          >
-            <span className="tile-badge">{goals.length} MỤC TIÊU</span>
-            <h3>Lộ trình</h3>
-            <p>Theo dõi tiến độ và cột mốc từng bước</p>
-            <div className="tile-art">
-              <Target size={28} />
-            </div>
-          </button>
-
-          <button
             className="dash-tile tile-mint"
             onClick={() => onNavigate('calendar')}
           >
@@ -596,9 +551,8 @@ export function DashboardView({ onNavigate, onCreatePage, onJumpTarget, onCreate
         </section>
       )}
 
-      {/* TẦNG 3: Lưới 2 cột — Kế hoạch hôm nay (trái) & Lộ trình (phải) */}
+      {/* TẦNG 3: Kế hoạch hôm nay */}
       <section className="dash-bottom-grid">
-        {/* Cột trái: Kế hoạch hôm nay */}
         <div className="dash-plan-card">
           <div className="plan-washi-tape" aria-hidden="true" />
           <div className="dash-plan-header">
@@ -730,106 +684,6 @@ export function DashboardView({ onNavigate, onCreatePage, onJumpTarget, onCreate
               })}
             </div>
           )}
-        </div>
-
-        {/* Cột phải: Lộ trình & Mục tiêu */}
-        <div className="dash-roadmap-card">
-          <div className="dash-roadmap-header">
-            <div className="dash-plan-title-group">
-              <span className="dash-roadmap-icon">
-                <Target size={16} />
-              </span>
-              <h2>Lộ trình.</h2>
-            </div>
-            <div style={{ display: 'flex', gap: 10, alignItems: 'center' }}>
-              <button
-                type="button"
-                className="roadmap-open-btn"
-                onClick={() => onNavigate('insights')}
-                title="Mở biểu đồ Insights tổng hợp"
-              >
-                <BarChart3 size={13} /> Insights
-              </button>
-              <button
-                type="button"
-                className="roadmap-open-btn"
-                onClick={() => onNavigate('whiteboard')}
-                title="Mở Bảng trắng vô cực"
-              >
-                <Palette size={13} /> Sơ đồ
-              </button>
-              <button className="roadmap-open-btn" onClick={() => onNavigate('planner')}>
-                Mở <ArrowRight size={14} />
-              </button>
-            </div>
-          </div>
-
-          <div className="roadmap-big-pct">{overallGoalPercent}%</div>
-          <p className="roadmap-subtitle">
-            {goals.length > 0
-              ? `chặng đường hoàn thành ${goals.length} mục tiêu`
-              : 'tiến độ thói quen hôm nay'}
-          </p>
-
-          <div className="roadmap-bar-wrap">
-            <div className="roadmap-bar-track">
-              <div
-                className="roadmap-bar-fill"
-                style={{ width: `${Math.max(4, overallGoalPercent)}%` }}
-              />
-              <span className="roadmap-bar-marker" />
-            </div>
-            <div className="roadmap-bar-caption">Mốc hoàn thành</div>
-          </div>
-
-          <div className="roadmap-mini-stats">
-            <div className="roadmap-mini-box">
-              <span>Thói quen hôm nay</span>
-              <strong>
-                {doneHabitsCount}/{buildHabits.length}
-              </strong>
-            </div>
-            <div className="roadmap-mini-box">
-              <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
-                <Timer size={11} /> Tập trung hôm nay
-              </span>
-              <strong>
-                {todayFocusMinutes} phút
-              </strong>
-            </div>
-          </div>
-
-          <div className="roadmap-chapter-list">
-            {goals.length === 0 ? (
-              <div
-                className="roadmap-chapter-item active"
-                onClick={() => onNavigate('planner')}
-              >
-                <div className="roadmap-chapter-top">
-                  <span>Bắt đầu lộ trình</span>
-                  <span>0/1</span>
-                </div>
-                <strong>Tạo mục tiêu đầu tiên của bạn</strong>
-              </div>
-            ) : (
-              goals.slice(0, 3).map((g, index) => (
-                <div
-                  key={g.id}
-                  className={`roadmap-chapter-item ${index === 0 ? 'active' : ''}`}
-                  onClick={() => onNavigate('planner')}
-                >
-                  <div className="roadmap-chapter-top">
-                    <span>{g.category || `Mục tiêu ${index + 1}`}</span>
-                    <span>
-                      {g.currentValue}/{g.targetValue}
-                      {g.unit ? ` ${g.unit}` : ''}
-                    </span>
-                  </div>
-                  <strong>{g.title}</strong>
-                </div>
-              ))
-            )}
-          </div>
         </div>
       </section>
 

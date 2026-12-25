@@ -879,7 +879,7 @@ body {
 
 .dash-tiles-grid {
   display: grid;
-  grid-template-columns: repeat(6, minmax(0, 1fr));
+  grid-template-columns: repeat(5, minmax(0, 1fr));
   gap: 14px;
   padding-top: 6px;
 }
@@ -999,10 +999,10 @@ body {
   color: #3f3529;
 }
 
-/* TẦNG 3: Lưới 2 cột — Kế hoạch hôm nay & Lộ trình */
+/* TẦNG 3: Kế hoạch hôm nay */
 .dash-bottom-grid {
   display: grid;
-  grid-template-columns: 1.65fr 1fr;
+  grid-template-columns: 1fr;
   gap: 18px;
   align-items: start;
 }
