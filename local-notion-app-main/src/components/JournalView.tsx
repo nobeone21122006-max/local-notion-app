@@ -93,6 +93,7 @@ export function JournalView({
   const [contentDraft, setContentDraft] = useState('');
   const [sleepHoursDraft, setSleepHoursDraft] = useState('');
   const [decryptError, setDecryptError] = useState<string | null>(null);
+  const [isDecrypting, setIsDecrypting] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
 
   const draftsRef = useRef({ highlights: '', content: '' });
@@ -102,8 +103,9 @@ export function JournalView({
   const isHighlightsFocusedRef = useRef(false);
   const isContentFocusedRef = useRef(false);
   const isSleepFocusedRef = useRef(false);
-  const isTextDirtyRef = useRef(false);
-  const inFlightTextSavesRef = useRef(0);
+  const dirtyTextEntryIdRef = useRef<number | null>(null);
+  const inFlightTextSavesByEntryRef = useRef(new Map<number, number>());
+  const inFlightTextSavePromiseRef = useRef<Promise<void> | null>(null);
 
   const textSaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const sleepSaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -118,13 +120,23 @@ export function JournalView({
     entryId: number;
     sleepHours: number;
   } | null>(null);
-  const saveSeqRef = useRef(0);
+  const saveSeqByEntryRef = useRef(new Map<number, number>());
   const lastSavedCipherRef = useRef<{
     entryId: number;
     iv: string;
     ciphertext: string;
   } | null>(null);
   const loadedEntryKeyRef = useRef<string | null>(null);
+
+  const bumpEntrySaveSeq = useCallback((entryId: number) => {
+    const next = (saveSeqByEntryRef.current.get(entryId) ?? 0) + 1;
+    saveSeqByEntryRef.current.set(entryId, next);
+    return next;
+  }, []);
+
+  const isEntrySaveInFlight = useCallback((entryId: number) => {
+    return (inFlightTextSavesByEntryRef.current.get(entryId) ?? 0) > 0;
+  }, []);
 
   useEffect(() => {
     return subscribePrivacyLock(() => {
@@ -142,61 +154,82 @@ export function JournalView({
       content: string;
       key: CryptoKey | null;
     }) => {
-      const seq = ++saveSeqRef.current;
-      inFlightTextSavesRef.current += 1;
-      try {
-        if (payload.isLocked) {
-          if (!payload.key) return;
-          const enc = await encryptWithPrivacyKey(
-            payload.key,
-            JSON.stringify({
+      const seq = bumpEntrySaveSeq(payload.entryId);
+      const prevCount =
+        inFlightTextSavesByEntryRef.current.get(payload.entryId) ?? 0;
+      inFlightTextSavesByEntryRef.current.set(payload.entryId, prevCount + 1);
+
+      const run = (async () => {
+        try {
+          if (payload.isLocked) {
+            if (!payload.key) return;
+            const enc = await encryptWithPrivacyKey(
+              payload.key,
+              JSON.stringify({
+                highlights: payload.highlights,
+                content: payload.content,
+              })
+            );
+            if (saveSeqByEntryRef.current.get(payload.entryId) !== seq) return;
+            lastSavedCipherRef.current = {
+              entryId: payload.entryId,
+              iv: enc.iv,
+              ciphertext: enc.ciphertext,
+            };
+            await db.journals.update(payload.entryId, {
+              highlights: '',
+              content: '',
+              isLocked: true,
+              encryptedIv: enc.iv,
+              encryptedBody: enc.ciphertext,
+              updatedAt: Date.now(),
+            });
+          } else {
+            if (saveSeqByEntryRef.current.get(payload.entryId) !== seq) return;
+            await db.journals.update(payload.entryId, {
               highlights: payload.highlights,
               content: payload.content,
-            })
-          );
-          if (saveSeqRef.current !== seq) return;
-          lastSavedCipherRef.current = {
-            entryId: payload.entryId,
-            iv: enc.iv,
-            ciphertext: enc.ciphertext,
-          };
-          await db.journals.update(payload.entryId, {
-            highlights: '',
-            content: '',
-            isLocked: true,
-            encryptedIv: enc.iv,
-            encryptedBody: enc.ciphertext,
-            updatedAt: Date.now(),
-          });
-        } else {
-          await db.journals.update(payload.entryId, {
-            highlights: payload.highlights,
-            content: payload.content,
-            updatedAt: Date.now(),
-          });
-        }
-        if (saveSeqRef.current === seq) {
-          if (!pendingTextSaveRef.current) {
-            isTextDirtyRef.current = false;
+              updatedAt: Date.now(),
+            });
           }
-          setSaveError(null);
+          if (saveSeqByEntryRef.current.get(payload.entryId) === seq) {
+            if (
+              pendingTextSaveRef.current?.entryId !== payload.entryId &&
+              dirtyTextEntryIdRef.current === payload.entryId
+            ) {
+              dirtyTextEntryIdRef.current = null;
+            }
+            setSaveError(null);
+          }
+        } catch (err) {
+          if (saveSeqByEntryRef.current.get(payload.entryId) === seq) {
+            setSaveError(
+              err instanceof Error
+                ? `Không thể lưu nội dung nhật ký: ${err.message}`
+                : 'Không thể lưu nội dung nhật ký. Vui lòng thử lại.'
+            );
+          }
+        } finally {
+          const cur =
+            (inFlightTextSavesByEntryRef.current.get(payload.entryId) ?? 1) - 1;
+          if (cur <= 0) {
+            inFlightTextSavesByEntryRef.current.delete(payload.entryId);
+          } else {
+            inFlightTextSavesByEntryRef.current.set(payload.entryId, cur);
+          }
         }
-      } catch (err) {
-        if (saveSeqRef.current === seq) {
-          setSaveError(
-            err instanceof Error
-              ? `Không thể lưu nội dung nhật ký: ${err.message}`
-              : 'Không thể lưu nội dung nhật ký. Vui lòng thử lại.'
-          );
-        }
+      })();
+
+      inFlightTextSavePromiseRef.current = run;
+      try {
+        await run;
       } finally {
-        inFlightTextSavesRef.current = Math.max(
-          0,
-          inFlightTextSavesRef.current - 1
-        );
+        if (inFlightTextSavePromiseRef.current === run) {
+          inFlightTextSavePromiseRef.current = null;
+        }
       }
     },
-    []
+    [bumpEntrySaveSeq]
   );
 
   const flushPendingTextSave = useCallback(async () => {
@@ -205,9 +238,13 @@ export function JournalView({
       textSaveTimerRef.current = null;
     }
     const pending = pendingTextSaveRef.current;
-    if (!pending) return;
-    pendingTextSaveRef.current = null;
-    await persistTextSave(pending);
+    if (pending) {
+      pendingTextSaveRef.current = null;
+      await persistTextSave(pending);
+    }
+    if (inFlightTextSavePromiseRef.current) {
+      await inFlightTextSavePromiseRef.current;
+    }
   }, [persistTextSave]);
 
   const flushPendingSleepSave = useCallback(async () => {
@@ -218,10 +255,18 @@ export function JournalView({
     const pending = pendingSleepSaveRef.current;
     if (!pending) return;
     pendingSleepSaveRef.current = null;
-    await db.journals.update(pending.entryId, {
-      sleepHours: pending.sleepHours,
-      updatedAt: Date.now(),
-    });
+    try {
+      await db.journals.update(pending.entryId, {
+        sleepHours: pending.sleepHours,
+        updatedAt: Date.now(),
+      });
+    } catch (err) {
+      setSaveError(
+        err instanceof Error
+          ? `Không thể lưu số giờ ngủ: ${err.message}`
+          : 'Không thể lưu số giờ ngủ. Vui lòng thử lại.'
+      );
+    }
   }, []);
 
   const scheduleEntryTextSave = useCallback(
@@ -285,7 +330,7 @@ export function JournalView({
     isHighlightsFocusedRef.current = false;
     isContentFocusedRef.current = false;
     isSleepFocusedRef.current = false;
-    isTextDirtyRef.current = false;
+    dirtyTextEntryIdRef.current = null;
     setSaveError(null);
   }, [activeEntry?.id, flushPendingTextSave, flushPendingSleepSave]);
 
@@ -296,6 +341,7 @@ export function JournalView({
 
     if (!activeEntry?.id) {
       loadedEntryKeyRef.current = null;
+      setIsDecrypting(false);
       draftsRef.current = { highlights: '', content: '' };
       setHighlightsDraft('');
       setContentDraft('');
@@ -305,6 +351,8 @@ export function JournalView({
 
     const entryStateKey = `${activeEntry.id}:${Boolean(activeEntry.isLocked)}:${Boolean(privacyKey)}`;
     const isFreshLoad = loadedEntryKeyRef.current !== entryStateKey;
+    const isThisEntryDirty = dirtyTextEntryIdRef.current === activeEntry.id;
+    const isThisEntryInFlight = isEntrySaveInFlight(activeEntry.id);
 
     if (isFreshLoad || (!isSleepFocusedRef.current && !pendingSleepSaveRef.current)) {
       setSleepHoursDraft(
@@ -316,15 +364,16 @@ export function JournalView({
 
     if (!activeEntry.isLocked) {
       loadedEntryKeyRef.current = entryStateKey;
+      setIsDecrypting(false);
       const nextHighlights = activeEntry.highlights || '';
       const nextContent = activeEntry.content || '';
       if (
         isFreshLoad ||
         (!isHighlightsFocusedRef.current &&
           !isComposingHighlightsRef.current &&
-          !isTextDirtyRef.current &&
-          !pendingTextSaveRef.current &&
-          inFlightTextSavesRef.current === 0)
+          !isThisEntryDirty &&
+          pendingTextSaveRef.current?.entryId !== activeEntry.id &&
+          !isThisEntryInFlight)
       ) {
         draftsRef.current.highlights = nextHighlights;
         setHighlightsDraft(nextHighlights);
@@ -333,9 +382,9 @@ export function JournalView({
         isFreshLoad ||
         (!isContentFocusedRef.current &&
           !isComposingContentRef.current &&
-          !isTextDirtyRef.current &&
-          !pendingTextSaveRef.current &&
-          inFlightTextSavesRef.current === 0)
+          !isThisEntryDirty &&
+          pendingTextSaveRef.current?.entryId !== activeEntry.id &&
+          !isThisEntryInFlight)
       ) {
         draftsRef.current.content = nextContent;
         setContentDraft(nextContent);
@@ -345,21 +394,23 @@ export function JournalView({
 
     if (!privacyKey || !activeEntry.encryptedIv || !activeEntry.encryptedBody) {
       loadedEntryKeyRef.current = entryStateKey;
+      setIsDecrypting(false);
       draftsRef.current = { highlights: '', content: '' };
       setHighlightsDraft('');
       setContentDraft('');
       return;
     }
 
-    // Bỏ qua giải mã lại nếu ciphertext này chính là bản client vừa tự mã hóa & lưu
+    // Bỏ qua giải mã lại nếu ciphertext này chính là bản client vừa tự mã hóa & lưu (kể cả vừa bấm Khóa E2EE)
     const lastSaved = lastSavedCipherRef.current;
     if (
-      !isFreshLoad &&
       lastSaved &&
       lastSaved.entryId === activeEntry.id &&
       lastSaved.iv === activeEntry.encryptedIv &&
       lastSaved.ciphertext === activeEntry.encryptedBody
     ) {
+      loadedEntryKeyRef.current = entryStateKey;
+      setIsDecrypting(false);
       return;
     }
 
@@ -370,14 +421,15 @@ export function JournalView({
         isContentFocusedRef.current ||
         isComposingHighlightsRef.current ||
         isComposingContentRef.current ||
-        isTextDirtyRef.current ||
-        inFlightTextSavesRef.current > 0 ||
+        isThisEntryDirty ||
+        isThisEntryInFlight ||
         pendingTextSaveRef.current?.entryId === activeEntry.id)
     ) {
       return;
     }
 
     loadedEntryKeyRef.current = entryStateKey;
+    setIsDecrypting(true);
 
     (async () => {
       try {
@@ -406,6 +458,10 @@ export function JournalView({
             'Không giải mã được bài viết này (có thể được mã hóa bằng mã PIN cũ).'
           );
         }
+      } finally {
+        if (!cancelled) {
+          setIsDecrypting(false);
+        }
       }
     })();
 
@@ -421,6 +477,7 @@ export function JournalView({
     activeEntry?.encryptedIv,
     activeEntry?.encryptedBody,
     privacyKey,
+    isEntrySaveInFlight,
   ]);
 
   // Tự động chọn bài mới nhất nếu ngày đang chọn chưa có
@@ -490,43 +547,65 @@ export function JournalView({
       return;
     }
 
+    if (activeEntry.isLocked && (decryptError || isDecrypting)) {
+      setSaveError(
+        decryptError
+          ? 'Không thể gỡ khóa bài viết đang lỗi giải mã.'
+          : 'Đang giải mã nội dung, vui lòng đợi giây lát.'
+      );
+      return;
+    }
+
     await flushPendingTextSave();
+    bumpEntrySaveSeq(activeEntry.id);
     const currentHighlights = draftsRef.current.highlights;
     const currentContent = draftsRef.current.content;
 
-    if (activeEntry.isLocked) {
-      // Gỡ khóa: ghi lại văn bản gốc và xóa bản mã hóa
-      lastSavedCipherRef.current = null;
-      await db.journals.update(activeEntry.id, {
-        isLocked: false,
-        highlights: currentHighlights,
-        content: currentContent,
-        encryptedIv: undefined,
-        encryptedBody: undefined,
-        updatedAt: Date.now(),
-      });
-    } else {
-      // Bật khóa E2EE: mã hóa highlights + content và xóa sạch bản rõ khỏi DB
-      const enc = await encryptWithPrivacyKey(
-        privacyKey,
-        JSON.stringify({
+    try {
+      if (activeEntry.isLocked) {
+        // Gỡ khóa: ghi lại văn bản gốc và xóa bản mã hóa
+        lastSavedCipherRef.current = null;
+        loadedEntryKeyRef.current = `${activeEntry.id}:false:${Boolean(privacyKey)}`;
+        dirtyTextEntryIdRef.current = null;
+        await db.journals.update(activeEntry.id, {
+          isLocked: false,
           highlights: currentHighlights,
           content: currentContent,
-        })
+          encryptedIv: undefined,
+          encryptedBody: undefined,
+          updatedAt: Date.now(),
+        });
+      } else {
+        // Bật khóa E2EE: mã hóa highlights + content và xóa sạch bản rõ khỏi DB
+        const enc = await encryptWithPrivacyKey(
+          privacyKey,
+          JSON.stringify({
+            highlights: currentHighlights,
+            content: currentContent,
+          })
+        );
+        lastSavedCipherRef.current = {
+          entryId: activeEntry.id,
+          iv: enc.iv,
+          ciphertext: enc.ciphertext,
+        };
+        loadedEntryKeyRef.current = `${activeEntry.id}:true:${Boolean(privacyKey)}`;
+        dirtyTextEntryIdRef.current = null;
+        await db.journals.update(activeEntry.id, {
+          isLocked: true,
+          highlights: '',
+          content: '',
+          encryptedIv: enc.iv,
+          encryptedBody: enc.ciphertext,
+          updatedAt: Date.now(),
+        });
+      }
+    } catch (err) {
+      setSaveError(
+        err instanceof Error
+          ? `Không thể thay đổi trạng thái khóa E2EE: ${err.message}`
+          : 'Không thể thay đổi trạng thái khóa E2EE. Vui lòng thử lại.'
       );
-      lastSavedCipherRef.current = {
-        entryId: activeEntry.id,
-        iv: enc.iv,
-        ciphertext: enc.ciphertext,
-      };
-      await db.journals.update(activeEntry.id, {
-        isLocked: true,
-        highlights: '',
-        content: '',
-        encryptedIv: enc.iv,
-        encryptedBody: enc.ciphertext,
-        updatedAt: Date.now(),
-      });
     }
   };
 
@@ -811,6 +890,9 @@ export function JournalView({
                 <button
                   type="button"
                   className={`cal-btn ${activeEntry.isLocked ? 'primary' : ''}`}
+                  disabled={Boolean(
+                    activeEntry.isLocked && (decryptError || isDecrypting)
+                  )}
                   onClick={() => void handleToggleEntryLock()}
                   title="Bật hoặc tắt khóa mã hóa riêng tư bằng mã PIN cho trang nhật ký này"
                 >
@@ -962,11 +1044,16 @@ export function JournalView({
                       num <= 24 &&
                       activeEntry.id
                     ) {
-                      pendingSleepSaveRef.current = {
-                        entryId: activeEntry.id,
-                        sleepHours: num,
-                      };
-                      void flushPendingSleepSave();
+                      if (
+                        num !== activeEntry.sleepHours ||
+                        pendingSleepSaveRef.current?.entryId === activeEntry.id
+                      ) {
+                        pendingSleepSaveRef.current = {
+                          entryId: activeEntry.id,
+                          sleepHours: num,
+                        };
+                        void flushPendingSleepSave();
+                      }
                     } else {
                       setSleepHoursDraft(
                         Number.isFinite(activeEntry.sleepHours)
@@ -1126,7 +1213,9 @@ export function JournalView({
                       isComposingHighlightsRef.current = false;
                       const val = e.currentTarget.value;
                       draftsRef.current.highlights = val;
-                      isTextDirtyRef.current = true;
+                      if (activeEntry.id) {
+                        dirtyTextEntryIdRef.current = activeEntry.id;
+                      }
                       setHighlightsDraft(val);
                       if (activeEntry.id) {
                         scheduleEntryTextSave(
@@ -1140,7 +1229,9 @@ export function JournalView({
                     onChange={(e) => {
                       const val = e.target.value;
                       draftsRef.current.highlights = val;
-                      isTextDirtyRef.current = true;
+                      if (activeEntry.id) {
+                        dirtyTextEntryIdRef.current = activeEntry.id;
+                      }
                       setHighlightsDraft(val);
                       const composing =
                         isComposingHighlightsRef.current ||
@@ -1158,10 +1249,11 @@ export function JournalView({
                       isHighlightsFocusedRef.current = false;
                       isComposingHighlightsRef.current = false;
                       if (
-                        isTextDirtyRef.current &&
                         activeEntry.id &&
+                        dirtyTextEntryIdRef.current === activeEntry.id &&
                         !isLockedView &&
-                        !decryptError
+                        !decryptError &&
+                        !isDecrypting
                       ) {
                         scheduleEntryTextSave(
                           activeEntry.id,
@@ -1219,7 +1311,9 @@ export function JournalView({
                       isComposingContentRef.current = false;
                       const val = e.currentTarget.value;
                       draftsRef.current.content = val;
-                      isTextDirtyRef.current = true;
+                      if (activeEntry.id) {
+                        dirtyTextEntryIdRef.current = activeEntry.id;
+                      }
                       setContentDraft(val);
                       if (activeEntry.id) {
                         scheduleEntryTextSave(
@@ -1233,7 +1327,9 @@ export function JournalView({
                     onChange={(e) => {
                       const val = e.target.value;
                       draftsRef.current.content = val;
-                      isTextDirtyRef.current = true;
+                      if (activeEntry.id) {
+                        dirtyTextEntryIdRef.current = activeEntry.id;
+                      }
                       setContentDraft(val);
                       const composing =
                         isComposingContentRef.current ||
@@ -1251,10 +1347,11 @@ export function JournalView({
                       isContentFocusedRef.current = false;
                       isComposingContentRef.current = false;
                       if (
-                        isTextDirtyRef.current &&
                         activeEntry.id &&
+                        dirtyTextEntryIdRef.current === activeEntry.id &&
                         !isLockedView &&
-                        !decryptError
+                        !decryptError &&
+                        !isDecrypting
                       ) {
                         scheduleEntryTextSave(
                           activeEntry.id,
