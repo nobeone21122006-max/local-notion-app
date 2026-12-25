@@ -26,6 +26,7 @@ import {
   loadEncryptedAiKey,
   lockPrivacySession,
   PRIVACY_CONFIG_ID,
+  resetPrivacyPinAndClearLocked,
   saveEncryptedAiKey,
   setupPrivacyPin,
   subscribePrivacyLock,
@@ -57,6 +58,14 @@ export function AiSettingsWidget() {
   const privacyConfig = useLiveQuery(() =>
     db.vaultConfig.get(PRIVACY_CONFIG_ID)
   );
+  const lockedCount =
+    useLiveQuery(async () => {
+      const [lockedJournals, lockedPeople] = await Promise.all([
+        db.journals.filter((j) => Boolean(j.isLocked)).count(),
+        db.people.filter((p) => Boolean(p.isNoteLocked)).count(),
+      ]);
+      return lockedJournals + lockedPeople;
+    }) ?? 0;
   const [privacyKey, setPrivacyKey] = useState<CryptoKey | null>(() =>
     getSessionPrivacyKey()
   );
@@ -157,6 +166,21 @@ export function AiSettingsWidget() {
     } catch (err) {
       setPinError(err instanceof Error ? err.message : 'Lỗi xác thực mã PIN.');
     }
+  };
+
+  const handleResetPin = async () => {
+    const warnMsg =
+      lockedCount > 0
+        ? `Hiện có ${lockedCount} mục (Nhật ký / CRM) đang khóa bằng mã PIN cũ. Đặt lại mã PIN sẽ xóa nội dung đã khóa của các mục này và các API key đã lưu để bạn tạo mã PIN mới. Tiếp tục?`
+        : 'Bạn chưa có bài Nhật ký hay ghi chú CRM nào bị khóa. Đặt lại mã PIN cũ để tạo mã PIN mới ngay bây giờ?';
+    if (!window.confirm(warnMsg)) return;
+    await resetPrivacyPinAndClearLocked();
+    setPinInput('');
+    setPinConfirm('');
+    setPinError(null);
+    setGeminiHasSaved(false);
+    setGroqHasSaved(false);
+    setNotice('Đã xóa mã PIN cũ. Hãy tạo mã PIN mới (tối thiểu 4 ký tự) bên trên.');
   };
 
   const handleSaveKey = async (provider: AiProvider) => {
@@ -347,6 +371,20 @@ export function AiSettingsWidget() {
             </button>
           </div>
           {pinError && <div className="sim-warn">{pinError}</div>}
+          {privacyConfig && (
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+              <span className="muted-hint" style={{ fontSize: 11 }}>
+                Mã PIN này dùng chung với Nhật ký E2EE / CRM (được đồng bộ từ Firebase Cloud).
+              </span>
+              <button
+                type="button"
+                className="link-btn"
+                onClick={() => void handleResetPin()}
+              >
+                Quên / Chưa biết PIN? Đặt lại để tạo mới
+              </button>
+            </div>
+          )}
         </form>
       ) : (
         <div className="ai-providers-stack">
@@ -369,7 +407,7 @@ export function AiSettingsWidget() {
                 <input
                   type={showGeminiKey ? 'text' : 'password'}
                   className="modal-input"
-                  placeholder="Dán Gemini API key (AIza...)..."
+                  placeholder="Dán Gemini API key (AIza... hoặc AQ....)..."
                   value={geminiKeyInput}
                   onChange={(e) => setGeminiKeyInput(e.target.value)}
                   autoComplete="off"

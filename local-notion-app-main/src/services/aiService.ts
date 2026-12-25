@@ -173,6 +173,7 @@ export class AiServiceError extends Error {
 export function redactSecrets(input: string): string {
   return String(input || '')
     .replace(/AIza[0-9A-Za-z_-]{20,}/g, '[REDACTED_GEMINI_KEY]')
+    .replace(/AQ\.[0-9A-Za-z._-]{16,}/g, '[REDACTED_GOOGLE_AQ_KEY]')
     .replace(/gsk_[0-9A-Za-z_-]{20,}/g, '[REDACTED_GROQ_KEY]')
     .replace(/Bearer\s+[0-9A-Za-z._-]{16,}/gi, 'Bearer [REDACTED]');
 }
@@ -192,8 +193,12 @@ export function validateApiKeyFormat(
   if (key.length < 20) {
     return 'API key quá ngắn, vui lòng kiểm tra lại.';
   }
-  if (provider === 'gemini' && !key.startsWith('AIza')) {
-    return 'Gemini API key từ Google AI Studio thường bắt đầu bằng "AIza...".';
+  if (
+    provider === 'gemini' &&
+    !key.startsWith('AIza') &&
+    !key.startsWith('AQ.')
+  ) {
+    return 'Gemini / Google Cloud API key thường bắt đầu bằng "AIza..." hoặc "AQ....".';
   }
   if (provider === 'groq' && !key.startsWith('gsk_')) {
     return 'Groq API key từ console.groq.com thường bắt đầu bằng "gsk_...".';
@@ -486,7 +491,25 @@ async function readSseStream(
   }
 }
 
-async function callGeminiOnce(params: {
+type GeminiEndpointKind = 'aistudio' | 'vertex';
+let cachedAqEndpoint: GeminiEndpointKind = 'aistudio';
+
+function buildGeminiUrl(
+  endpoint: GeminiEndpointKind,
+  safeModel: string,
+  useStream: boolean
+): string {
+  const method = useStream
+    ? 'streamGenerateContent?alt=sse'
+    : 'generateContent';
+  if (endpoint === 'vertex') {
+    return `https://aiplatform.googleapis.com/v1/publishers/google/models/${safeModel}:${method}`;
+  }
+  return `https://generativelanguage.googleapis.com/v1beta/models/${safeModel}:${method}`;
+}
+
+async function callGeminiAtEndpoint(params: {
+  endpoint: GeminiEndpointKind;
   apiKey: string;
   model: string;
   systemInstruction?: string;
@@ -498,9 +521,7 @@ async function callGeminiOnce(params: {
 }): Promise<string> {
   const safeModel = encodeURIComponent(params.model.replace(/^models\//, ''));
   const useStream = Boolean(params.onToken);
-  const url = useStream
-    ? `https://generativelanguage.googleapis.com/v1beta/models/${safeModel}:streamGenerateContent?alt=sse`
-    : `https://generativelanguage.googleapis.com/v1beta/models/${safeModel}:generateContent`;
+  const url = buildGeminiUrl(params.endpoint, safeModel, useStream);
 
   const body: Record<string, unknown> = {
     contents: params.messages.map((m) => ({
@@ -514,7 +535,7 @@ async function callGeminiOnce(params: {
   };
 
   if (params.systemInstruction?.trim()) {
-    body.system_instruction = {
+    body.systemInstruction = {
       parts: [{ text: params.systemInstruction.trim() }],
     };
   }
@@ -592,6 +613,52 @@ async function callGeminiOnce(params: {
     );
   } finally {
     cleanup();
+  }
+}
+
+async function callGeminiOnce(params: {
+  apiKey: string;
+  model: string;
+  systemInstruction?: string;
+  messages: AiChatMessage[];
+  temperature?: number;
+  maxOutputTokens?: number;
+  onToken?: (delta: string, fullText: string) => void;
+  signal?: AbortSignal;
+}): Promise<string> {
+  const isAqKey = params.apiKey.trim().startsWith('AQ.');
+  if (!isAqKey) {
+    return callGeminiAtEndpoint({ ...params, endpoint: 'aistudio' });
+  }
+
+  // Key bắt đầu bằng AQ. có thể thuộc Google AI Studio hoặc Vertex AI Express Mode -> tự thử cả 2 endpoint
+  const firstEndpoint: GeminiEndpointKind = cachedAqEndpoint;
+  const secondEndpoint: GeminiEndpointKind =
+    firstEndpoint === 'aistudio' ? 'vertex' : 'aistudio';
+
+  try {
+    const result = await callGeminiAtEndpoint({
+      ...params,
+      endpoint: firstEndpoint,
+    });
+    cachedAqEndpoint = firstEndpoint;
+    return result;
+  } catch (err) {
+    if (
+      err instanceof AiServiceError &&
+      (err.code === 'INVALID_KEY' ||
+        err.code === 'BAD_REQUEST' ||
+        err.code === 'MODEL_NOT_FOUND' ||
+        err.code === 'CORS_OR_NETWORK')
+    ) {
+      const result = await callGeminiAtEndpoint({
+        ...params,
+        endpoint: secondEndpoint,
+      });
+      cachedAqEndpoint = secondEndpoint;
+      return result;
+    }
+    throw err;
   }
 }
 
