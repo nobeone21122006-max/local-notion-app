@@ -59,11 +59,16 @@ import {
   db,
   ensureDefaultLifeAreas,
   ENTITY_TYPE_META,
-  extractTextFromBlocks,
+  extractTextFromPage,
   type EntityType,
   type Page,
 } from './db';
-import { Editor } from './components/Editor';
+import {
+  countWordsAndReadingTime,
+  EMPTY_TIPTAP_DOC,
+  extractLegacyGoogleDoc,
+} from './utils/tiptapContent';
+import { Editor, type SaveDocPayload } from './components/Editor';
 import { Guide } from './components/Guide';
 import { CalendarView } from './components/CalendarView';
 import { DashboardView } from './components/DashboardView';
@@ -109,6 +114,10 @@ export default function App() {
   const [expandedIds, setExpandedIds] = useState<Record<number, boolean>>({});
   const [tagInput, setTagInput] = useState('');
   const [titleDraft, setTitleDraft] = useState('');
+  const [pageStats, setPageStats] = useState<{ wordCount: number; readingMinutes: number }>({
+    wordCount: 0,
+    readingMinutes: 0,
+  });
   const [displayName, setDisplayName] = useState<string>(
     () => localStorage.getItem('local_notion_display_name') || 'Bạn'
   );
@@ -253,9 +262,7 @@ export default function App() {
     return pages.filter((p) => {
       const inTitle = p.title.toLowerCase().includes(q);
       const inTags = p.tags?.some((t) => t.toLowerCase().includes(q));
-      const inContent = extractTextFromBlocks(p.content)
-        .toLowerCase()
-        .includes(q);
+      const inContent = extractTextFromPage(p).toLowerCase().includes(q);
       return inTitle || inTags || inContent;
     });
   }, [pages, search]);
@@ -290,6 +297,9 @@ export default function App() {
     const id = await db.pages.add({
       title: clean,
       content: [],
+      docJson: EMPTY_TIPTAP_DOC,
+      contentVersion: 'tiptap-v1',
+      wordCount: 0,
       parentId: null,
       isPinned: false,
       tags: [],
@@ -312,6 +322,9 @@ export default function App() {
     const id = await db.pages.add({
       title: 'Trang mới',
       content: [],
+      docJson: EMPTY_TIPTAP_DOC,
+      contentVersion: 'tiptap-v1',
+      wordCount: 0,
       parentId,
       isPinned: false,
       tags: [],
@@ -362,27 +375,30 @@ export default function App() {
     }, 250);
   };
 
-  const updateContentForPage = useCallback(async (pageId: number, newContent: any[]) => {
-    await db.pages.update(pageId, {
-      content: newContent,
-      updatedAt: Date.now(),
-    });
-  }, []);
+  const saveTiptapDocForPage = useCallback(
+    async (pageId: number, payload: SaveDocPayload) => {
+      await db.pages.update(pageId, {
+        docJson: payload.docJson,
+        contentVersion: payload.contentVersion,
+        wordCount: payload.wordCount,
+        updatedAt: Date.now(),
+      });
+    },
+    []
+  );
 
-  // Tự động đổi tên trang thành tên file Google Docs khi chọn hoặc dán link
-  const handleDocTitleSync = useCallback(async (pageId: number, fileTitle: string) => {
-    const cleanTitle = fileTitle.trim();
-    if (!cleanTitle) return;
-    if (titleSaveTimerRef.current) {
-      clearTimeout(titleSaveTimerRef.current);
-      titleSaveTimerRef.current = null;
-    }
-    pendingTitleRef.current = null;
-    if (activeIdRef.current === pageId) {
-      setTitleDraft(cleanTitle);
-    }
+  const detachLegacyGoogleDoc = useCallback(async (pageId: number) => {
+    const existing = await db.pages.get(pageId);
+    if (!existing) return;
+    const nextLegacyContent = Array.isArray(existing.content)
+      ? existing.content.filter((b) => !(b && typeof b === 'object' && b.type === 'googleDoc'))
+      : [];
     await db.pages.update(pageId, {
-      title: cleanTitle,
+      googleDocId: undefined,
+      googleDocUrl: undefined,
+      googleDocTitle: undefined,
+      googleDocSyncedAt: undefined,
+      content: nextLegacyContent,
       updatedAt: Date.now(),
     });
   }, []);
@@ -505,16 +521,36 @@ export default function App() {
   const isPageView = (activeView === 'page' && Boolean(activePage)) || activeView === 'whiteboard';
 
   const activeGoogleDocUrl = useMemo(() => {
-    if (!activePage || !Array.isArray(activePage.content)) return null;
-    const found = activePage.content.find(
-      (b) => b && typeof b === 'object' && b.type === 'googleDoc' && b.props?.docId
-    );
-    if (!found) return null;
-    return String(
-      found.props.url ||
-        `https://docs.google.com/document/d/${found.props.docId}/edit`
-    );
+    return extractLegacyGoogleDoc(activePage)?.url ?? null;
   }, [activePage]);
+
+  const activePagePlainText = useMemo(() => {
+    if (!activePage) return '';
+    return extractTextFromPage(activePage);
+  }, [activePage]);
+
+  const activePageBreadcrumb = useMemo(() => {
+    if (!activePage || !pages) return [] as Page[];
+    const chain: Page[] = [];
+    const seen = new Set<number>();
+    let curParentId = activePage.parentId;
+    while (curParentId !== null && !seen.has(curParentId)) {
+      seen.add(curParentId);
+      const parent = pages.find((p) => p.id === curParentId);
+      if (!parent) break;
+      chain.unshift(parent);
+      curParentId = parent.parentId;
+    }
+    return chain;
+  }, [activePage, pages]);
+
+  useEffect(() => {
+    if (!activePage) {
+      setPageStats({ wordCount: 0, readingMinutes: 0 });
+      return;
+    }
+    setPageStats(countWordsAndReadingTime(activePagePlainText));
+  }, [activePage?.id, activePagePlainText]);
 
   return (
     <div className={`app-layout ${isMobile ? 'is-mobile-shell' : ''}`}>
@@ -838,6 +874,31 @@ export default function App() {
           <div className={`workspace-grid ${!sidebarOpen ? 'sidebar-hidden' : ''}`}>
             <div className="editor-container">
               <div className="page-header-compact">
+                <div className="ed-breadcrumb" aria-label="Đường dẫn trang">
+                  <span className="ed-breadcrumb-type">
+                    {ENTITY_TYPE_META[activePage.entityType || 'doc']?.icon}{' '}
+                    {ENTITY_TYPE_META[activePage.entityType || 'doc']?.label}
+                  </span>
+                  {activePageBreadcrumb.map((ancestor) => (
+                    <span key={ancestor.id} className="ed-breadcrumb-seg">
+                      <span className="ed-breadcrumb-sep">/</span>
+                      <button
+                        type="button"
+                        className="ed-breadcrumb-link"
+                        onClick={() => {
+                          if (ancestor.id) setActiveId(ancestor.id);
+                        }}
+                      >
+                        {ancestor.title || 'Không tiêu đề'}
+                      </button>
+                    </span>
+                  ))}
+                  <span className="ed-breadcrumb-sep">/</span>
+                  <span className="ed-breadcrumb-current">
+                    {titleDraft || activePage.title || 'Không tiêu đề'}
+                  </span>
+                </div>
+
                 <input
                   className="title-input"
                   lang="vi"
@@ -924,6 +985,13 @@ export default function App() {
                     onKeyDown={addTag}
                   />
 
+                  <span className="ed-reading-meta" title="Số từ và thời gian đọc ước tính">
+                    • {pageStats.wordCount.toLocaleString('vi-VN')} từ
+                    {pageStats.readingMinutes > 0
+                      ? ` • Đọc: ${pageStats.readingMinutes} phút`
+                      : ''}
+                  </span>
+
                   {/* Phân loại Object Type & Mảng cuộc sống (Capacities style) */}
                   <div className="page-pkm-controls">
                     <select
@@ -984,6 +1052,7 @@ export default function App() {
                     pageTitle={titleDraft || activePage.title}
                     pageSummary={summaryDraft}
                     pageTags={activePage.tags || []}
+                    pageContentText={activePagePlainText}
                     onApplySummary={(nextSummary) => {
                       setSummaryDraft(nextSummary);
                       if (activePage.id) {
@@ -1069,17 +1138,10 @@ export default function App() {
 
               <Editor
                 key={`${activePage.id}-${activeView}`}
-                initialContent={activePage.content}
-                onChange={(content) => {
-                  if (activePage.id) {
-                    void updateContentForPage(activePage.id, content);
-                  }
-                }}
-                onTitleChange={(fileTitle) => {
-                  if (activePage.id) {
-                    void handleDocTitleSync(activePage.id, fileTitle);
-                  }
-                }}
+                page={activePage}
+                onSaveDoc={saveTiptapDocForPage}
+                onDetachLegacyGoogleDoc={detachLegacyGoogleDoc}
+                onStatsChange={setPageStats}
                 theme={theme}
               />
             </div>
@@ -1114,6 +1176,9 @@ export default function App() {
                 summaryDraft ? `Tóm tắt: ${summaryDraft}` : '',
                 activePage.tags?.length
                   ? `Tags: ${activePage.tags.join(', ')}`
+                  : '',
+                activePagePlainText
+                  ? `Nội dung tài liệu (trích gọn):\n${activePagePlainText.slice(0, 3500)}`
                   : '',
               ]
                 .filter(Boolean)

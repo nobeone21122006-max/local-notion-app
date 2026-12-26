@@ -13,21 +13,35 @@ export const ENTITY_TYPE_META: Record<
   note: { label: 'Ghi chú / Ý tưởng', icon: '💡', color: '#d97706' },
 };
 
+export interface TiptapDocJson {
+  type: 'doc';
+  content?: Array<Record<string, any>>;
+}
+
 export interface Page {
   id?: number;
   title: string;
   content: any[];
+  // Nội dung Tiptap 3 ProseMirror JSON (không index trong Dexie để nhẹ bộ nhớ)
+  docJson?: TiptapDocJson;
+  contentVersion?: 'tiptap-v1';
+  wordCount?: number;
   parentId: number | null;
   isPinned: boolean;
   tags: string[];
   updatedAt: number;
   googleDocId?: string;
   googleDocUrl?: string;
+  googleDocTitle?: string;
   googleDocSyncedAt?: number;
   // Giai đoạn 4: PKM Object Types + Life Area + Summary hỗ trợ [[backlinks]]
   entityType?: EntityType;
   areaId?: number | null;
   summary?: string;
+  // Dự phòng khóa riêng tư E2EE cho từng trang (Đợt 2)
+  isLocked?: boolean;
+  encryptedIv?: string;
+  encryptedBody?: string;
 }
 
 export interface WhiteboardMeta {
@@ -595,6 +609,49 @@ db.version(12).stores({
   userProfile: 'id',
 });
 
+// Version 13: Chuyển sang trình soạn thảo Tiptap 3 (docJson không index) & bảo toàn link Google Docs cũ
+db.version(13)
+  .stores({
+    pages: '++id, title, parentId, isPinned, *tags, entityType, areaId, updatedAt',
+    events: '++id, date, title, *tags',
+    journals: '++id, &date, mood, updatedAt',
+    habits: '++id, name, category, type, areaId, goalId',
+    goals: '++id, title, category, areaId, updatedAt',
+    quickNotes: '++id, createdAt',
+    courses: '++id, semester, name, status',
+    achievements: '++id, type, title, createdAt',
+    vaultConfig: 'id',
+    vaultItems: '++id, updatedAt',
+    countdowns: '++id, targetDate, updatedAt',
+    focusSessions: '++id, startedAt, mode, completed, taskId, areaId, goalId',
+    lifeAreas: '++id, name, createdAt',
+    tasks: '++id, date, status, priority, eisenhower, areaId, goalId, githubIssueId, updatedAt',
+    people: '++id, name, relation, birthday, lastContactAt, updatedAt',
+    whiteboards: '++id, title, areaId, updatedAt',
+    userProfile: 'id',
+  })
+  .upgrade(async (tx) => {
+    await tx
+      .table('pages')
+      .toCollection()
+      .modify((p: Page) => {
+        if (!p.googleDocId && Array.isArray(p.content)) {
+          const found = p.content.find(
+            (b) => b && typeof b === 'object' && b.type === 'googleDoc' && b.props?.docId
+          );
+          if (found) {
+            const docId = String(found.props.docId);
+            p.googleDocId = docId;
+            p.googleDocUrl = String(
+              found.props.url ||
+                `https://docs.google.com/document/d/${encodeURIComponent(docId)}/edit`
+            );
+            p.googleDocTitle = String(found.props.title || p.title || 'Google Docs');
+          }
+        }
+      });
+  });
+
 const DEFAULT_LIFE_AREAS: Array<Omit<LifeArea, 'id' | 'createdAt'>> = [
   { name: 'Đại học & GPA', color: '#3b82f6', icon: '🎓' },
   { name: 'Code & Kỹ năng', color: '#8b5cf6', icon: '💻' },
@@ -624,7 +681,33 @@ export function ensureDefaultLifeAreas(): Promise<void> {
 
 export { db };
 
-export function extractTextFromBlocks(blocks: any[]): string {
+function extractTextFromTiptapTree(node: any): string {
+  if (!node || typeof node !== 'object') return '';
+  let text = '';
+  if (typeof node.text === 'string') {
+    text += node.text + ' ';
+  }
+  if (typeof node.attrs?.latex === 'string') {
+    text += node.attrs.latex + ' ';
+  }
+  if (typeof node.attrs?.front === 'string') {
+    text += node.attrs.front + ' ';
+  }
+  if (typeof node.attrs?.back === 'string') {
+    text += node.attrs.back + ' ';
+  }
+  if (Array.isArray(node.content)) {
+    for (const child of node.content) {
+      text += extractTextFromTiptapTree(child) + ' ';
+    }
+  }
+  return text;
+}
+
+export function extractTextFromBlocks(blocks: any): string {
+  if (blocks && typeof blocks === 'object' && !Array.isArray(blocks) && blocks.type === 'doc') {
+    return extractTextFromTiptapTree(blocks);
+  }
   if (!Array.isArray(blocks)) return '';
   let text = '';
   for (const block of blocks) {
@@ -647,6 +730,21 @@ export function extractTextFromBlocks(blocks: any[]): string {
     }
   }
   return text;
+}
+
+export function extractTextFromPage(
+  page?: Pick<Page, 'docJson' | 'content' | 'summary' | 'googleDocTitle'> | null
+): string {
+  if (!page) return '';
+  const parts: string[] = [];
+  if (page.summary) parts.push(page.summary);
+  if (page.docJson && page.docJson.type === 'doc') {
+    parts.push(extractTextFromTiptapTree(page.docJson));
+  } else if (Array.isArray(page.content) && page.content.length > 0) {
+    parts.push(extractTextFromBlocks(page.content));
+  }
+  if (page.googleDocTitle) parts.push(page.googleDocTitle);
+  return parts.join(' ').trim();
 }
 
 const LAST_BACKUP_KEY = 'local_notion_last_backup';
@@ -832,12 +930,23 @@ export async function importDatabase(file: File) {
         await db.pages.add({
           title: rest.title || 'Không tiêu đề',
           content: Array.isArray(rest.content) ? rest.content : [],
+          docJson:
+            rest.docJson && rest.docJson.type === 'doc' ? rest.docJson : undefined,
+          contentVersion: rest.contentVersion,
+          wordCount: typeof rest.wordCount === 'number' ? rest.wordCount : undefined,
           parentId: rest.parentId ?? null,
           isPinned: Boolean(rest.isPinned),
           tags: Array.isArray(rest.tags) ? rest.tags : [],
+          googleDocId: rest.googleDocId,
+          googleDocUrl: rest.googleDocUrl,
+          googleDocTitle: rest.googleDocTitle,
+          googleDocSyncedAt: rest.googleDocSyncedAt,
           entityType: rest.entityType || 'doc',
           areaId: rest.areaId ?? null,
           summary: rest.summary || '',
+          isLocked: Boolean(rest.isLocked),
+          encryptedIv: rest.encryptedIv,
+          encryptedBody: rest.encryptedBody,
           updatedAt: rest.updatedAt || Date.now(),
         });
       }

@@ -1,12 +1,13 @@
 // src/utils/backlinks.ts
-import type {
-  Goal,
-  JournalEntry,
-  Page,
-  PersonContact,
-  QuickNote,
-  TaskItem,
-  WhiteboardMeta,
+import {
+  extractTextFromPage,
+  type Goal,
+  type JournalEntry,
+  type Page,
+  type PersonContact,
+  type QuickNote,
+  type TaskItem,
+  type WhiteboardMeta,
 } from '../db';
 
 export type LinkTargetKind = 'page' | 'person' | 'goal' | 'whiteboard';
@@ -183,7 +184,8 @@ export function findBacklinksForTitle(
 
   for (const p of sources.pages) {
     if (excludePageId !== null && p.id === excludePageId) continue;
-    const combined = `${p.summary || ''}`;
+    if (p.isLocked) continue;
+    const combined = extractTextFromPage(p);
     const links = extractWikiLinks(combined);
     if (links.some((l) => normalizeLinkKey(l) === key)) {
       refs.push({

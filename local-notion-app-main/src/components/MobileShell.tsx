@@ -26,7 +26,7 @@ import {
 } from 'lucide-react';
 import {
   ENTITY_TYPE_META,
-  extractTextFromBlocks,
+  extractTextFromPage,
   type EntityType,
   type Page,
   type PersonContact,
@@ -511,7 +511,7 @@ export function MobileSearchSheet({
           (p) =>
             p.title.toLowerCase().includes(q) ||
             (p.tags || []).some((t) => t.toLowerCase().includes(q)) ||
-            extractTextFromBlocks(p.content).toLowerCase().includes(q)
+            extractTextFromPage(p).toLowerCase().includes(q)
         )
         .slice(0, 10),
       tasks: tasks

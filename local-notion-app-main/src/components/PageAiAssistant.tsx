@@ -30,6 +30,7 @@ interface PageAiAssistantProps {
   pageTitle: string;
   pageSummary: string;
   pageTags: string[];
+  pageContentText?: string;
   onApplySummary: (summary: string) => void;
   onAddTags: (tags: string[]) => void;
   onOpenSettings: () => void;
@@ -60,6 +61,7 @@ export function PageAiAssistant({
   pageTitle,
   pageSummary,
   pageTags,
+  pageContentText,
   onApplySummary,
   onAddTags,
   onOpenSettings,
@@ -121,13 +123,15 @@ export function PageAiAssistant({
     setFallbackNote(null);
     setAppliedMsg(null);
 
+    const excerpt = (pageContentText || '').trim().slice(0, 3500);
     const sourceBlock = [
       `Tiêu đề trang: ${pageTitle || '(Chưa đặt tiêu đề)'}`,
       pageSummary ? `Tóm tắt hiện tại: ${pageSummary}` : '',
       pageTags.length > 0 ? `Tags hiện tại: ${pageTags.join(', ')}` : '',
       draftInput.trim()
-        ? `Nội dung người dùng cung cấp:\n${draftInput.trim()}`
+        ? `Yêu cầu / đoạn văn bổ sung:\n${draftInput.trim()}`
         : '',
+      excerpt ? `Nội dung hiện tại trong tài liệu:\n${excerpt}` : '',
     ]
       .filter(Boolean)
       .join('\n');
@@ -138,7 +142,7 @@ export function PageAiAssistant({
     } else if (nextMode === 'tags') {
       prompt = `${sourceBlock}\n\nHãy gợi ý 4 đến 6 từ khóa (tags) ngắn gọn bằng tiếng Việt phù hợp để phân loại trang này. Chỉ trả về danh sách tags ngăn cách bằng dấu phẩy, không giải thích thêm.`;
     } else if (nextMode === 'outline') {
-      prompt = `${sourceBlock}\n\nHãy lập dàn ý chi tiết hoặc viết tiếp nội dung mạch lạc bằng tiếng Việt cho tài liệu này (dùng gạch đầu dòng rõ ràng, sẵn sàng dán vào Google Docs).`;
+      prompt = `${sourceBlock}\n\nHãy lập dàn ý chi tiết hoặc viết tiếp nội dung mạch lạc bằng tiếng Việt cho tài liệu này (dùng gạch đầu dòng rõ ràng, sẵn sàng chèn vào trình soạn thảo).`;
     } else {
       prompt = `${sourceBlock}\n\nHãy biên tập và cải thiện câu chữ cho đoạn nội dung trên (hoặc đề xuất đoạn mở đầu chuyên nghiệp nếu chưa có nội dung) bằng tiếng Việt rõ ràng, súc tích và tự nhiên.`;
     }
@@ -270,7 +274,7 @@ export function PageAiAssistant({
             rows={2}
             value={draftInput}
             onChange={(e) => setDraftInput(e.target.value)}
-            placeholder="Dán đoạn văn từ Google Docs vào đây để tóm tắt/viết lại — hoặc để trống để AI dùng Tiêu đề & Tóm tắt hiện tại..."
+            placeholder="Nhập yêu cầu thêm hoặc dán đoạn cần viết lại — để trống để AI tự đọc nội dung tài liệu hiện tại..."
           />
 
           <div className="page-ai-actions">

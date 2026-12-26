@@ -1,813 +1,703 @@
-
-import React, { useState, useEffect, useRef, useCallback } from 'react';
+import React, {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
+import { EditorContent, useEditor } from '@tiptap/react';
+import type { Node as PmNode } from '@tiptap/pm/model';
 import {
-  FileText,
-  Link2,
+  AlertTriangle,
+  Check,
+  ChevronRight,
+  Code2,
+  Lightbulb,
+  ListChecks,
+  ListTree,
   Loader2,
-  RefreshCw,
-  Search,
-  ExternalLink,
-  Maximize2,
-  Minimize2,
-  RotateCw,
-  Eye,
-  Pencil,
-  FolderOpen,
-  ArrowLeft,
   Plus,
-  X,
+  Radical,
+  Table2,
+  Trash2,
 } from 'lucide-react';
+import type { Page, TiptapDocJson } from '../db';
 import {
-  clearStoredGoogleToken,
-  ensureGoogleToken,
-  getStoredGoogleToken,
-} from '../services/googleAuth';
+  computeDocDigest,
+  countWordsAndReadingTime,
+  extractLegacyGoogleDoc,
+  extractTextFromTiptapNode,
+  getJsonByteSize,
+  MAX_PAGE_HARD_BYTES,
+  MAX_PAGE_WARN_BYTES,
+  resolveInitialTiptapDoc,
+  sanitizeTiptapJson,
+} from '../utils/tiptapContent';
+import { createEditorExtensions } from './editor/tiptapExtensions';
+import { EditorBubbleMenu } from './editor/EditorBubbleMenu';
 import {
-  createGoogleDoc,
-  getGoogleDocName,
-  GoogleDocItem,
-  listGoogleDocs,
-} from '../services/googleDocsService';
+  MathEditPopover,
+  type MathModalState,
+} from './editor/MathEditPopover';
+import { TableOfContents } from './editor/TableOfContents';
+import { LegacyGoogleDocBanner } from './editor/LegacyGoogleDocBanner';
 
-interface EmbeddedGoogleDoc {
-  docId: string;
-  title: string;
-  url: string;
-  mode: 'edit' | 'preview';
+export interface SaveDocPayload {
+  docJson: TiptapDocJson;
+  wordCount: number;
+  contentVersion: 'tiptap-v1';
 }
 
 interface EditorProps {
-  initialContent?: any[];
-  onChange: (content: any[]) => void;
-  onTitleChange?: (title: string) => void;
+  page: Page;
   theme: 'light' | 'dark';
-}
-
-function extractGoogleDoc(content?: any[]): EmbeddedGoogleDoc | null {
-  if (!Array.isArray(content)) return null;
-  const found = content.find(
-    (b) => b && typeof b === 'object' && b.type === 'googleDoc' && b.props?.docId
-  );
-  if (!found) return null;
-  const docId = String(found.props.docId);
-  return {
-    docId,
-    title: String(found.props.title || 'Google Docs'),
-    url: String(
-      found.props.url || `https://docs.google.com/document/d/${docId}/edit`
-    ),
-    mode: found.props.mode === 'preview' ? 'preview' : 'edit',
-  };
-}
-
-function toStoredBlocks(doc: EmbeddedGoogleDoc | null): any[] {
-  if (!doc) return [];
-  return [
-    {
-      type: 'googleDoc',
-      props: {
-        docId: doc.docId,
-        title: doc.title,
-        url: doc.url,
-        mode: doc.mode,
-      },
-    },
-  ];
-}
-
-function parseGoogleDocUrl(rawUrl: string): EmbeddedGoogleDoc | null {
-  try {
-    const parsed = new URL(rawUrl.trim());
-    if (parsed.hostname !== 'docs.google.com') return null;
-    const match = parsed.pathname.match(/^\/document\/d\/([a-zA-Z0-9_-]+)/);
-    if (!match) return null;
-    const docId = match[1];
-    return {
-      docId,
-      title: 'Google Docs',
-      url: `https://docs.google.com/document/d/${docId}/edit`,
-      mode: 'edit',
-    };
-  } catch {
-    return null;
-  }
+  onSaveDoc: (pageId: number, payload: SaveDocPayload) => Promise<void>;
+  onDetachLegacyGoogleDoc?: (pageId: number) => Promise<void>;
+  onStatsChange?: (stats: { wordCount: number; readingMinutes: number }) => void;
 }
 
 export function Editor({
-  initialContent,
-  onChange,
-  onTitleChange,
+  page,
   theme,
+  onSaveDoc,
+  onDetachLegacyGoogleDoc,
+  onStatsChange,
 }: EditorProps) {
-  const initialDoc = extractGoogleDoc(initialContent);
-  const [doc, setDoc] = useState<EmbeddedGoogleDoc | null>(initialDoc);
-  const [isPicking, setIsPicking] = useState(false);
-  const [isFullscreen, setIsFullscreen] = useState(false);
-  const [reloadKey, setReloadKey] = useState(0);
+  const pageId = page.id ?? 0;
+  const legacyGoogleDoc = useMemo(() => extractLegacyGoogleDoc(page), [page]);
 
-  // State cho giao diện chọn / tạo mới trực tiếp trong web
-  const [docs, setDocs] = useState<GoogleDocItem[]>([]);
-  const [search, setSearch] = useState('');
-  const [directUrl, setDirectUrl] = useState('');
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [connected, setConnected] = useState(Boolean(getStoredGoogleToken()));
+  const [saveState, setSaveState] = useState<'idle' | 'saving' | 'saved' | 'error'>('idle');
+  const [notice, setNotice] = useState<{ type: 'warn' | 'error'; text: string } | null>(null);
+  const [mathModal, setMathModal] = useState<MathModalState | null>(null);
+  const [showToc, setShowToc] = useState<boolean>(true);
+  const [isInTable, setIsInTable] = useState<boolean>(false);
 
-  // State tạo Google Docs mới ngay trong web
-  const [showCreateForm, setShowCreateForm] = useState(false);
-  const [newDocTitle, setNewDocTitle] = useState('');
-  const [creatingDoc, setCreatingDoc] = useState(false);
+  const scrollContainerRef = useRef<HTMLDivElement>(null);
 
-  const onChangeRef = useRef(onChange);
-  onChangeRef.current = onChange;
+  // Các ref chống xung đột useLiveQuery / Firestore / IME tiếng Việt (tham khảo pattern JournalView.tsx)
+  const onSaveDocRef = useRef(onSaveDoc);
+  onSaveDocRef.current = onSaveDoc;
 
-  const onTitleChangeRef = useRef(onTitleChange);
-  onTitleChangeRef.current = onTitleChange;
+  const onStatsChangeRef = useRef(onStatsChange);
+  onStatsChangeRef.current = onStatsChange;
 
-  // Đồng bộ nếu dữ liệu từ Firestore cập nhật cho trang hiện tại
-  const initialDocId = initialDoc?.docId ?? null;
-  const initialDocMode = initialDoc?.mode ?? null;
-  const initialDocTitle = initialDoc?.title ?? null;
-  useEffect(() => {
-    const next = extractGoogleDoc(initialContent);
-    setDoc((prev) => {
-      if (
-        prev?.docId === next?.docId &&
-        prev?.mode === next?.mode &&
-        prev?.title === next?.title
-      ) {
-        return prev;
-      }
-      return next;
-    });
-    setIsPicking(false);
-    setShowCreateForm(false);
-  }, [initialDocId, initialDocMode, initialDocTitle]);
+  const pageIdRef = useRef(pageId);
+  pageIdRef.current = pageId;
 
-  useEffect(() => {
-    if (!isFullscreen) return;
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        setIsFullscreen(false);
-      }
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [isFullscreen]);
+  const isComposingRef = useRef(false);
+  const isFocusedRef = useRef(false);
+  const dirtyPageIdRef = useRef<number | null>(null);
+  const saveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const pendingSaveRef = useRef<{
+    pageId: number;
+    docJson: TiptapDocJson;
+    wordCount: number;
+  } | null>(null);
+  const saveSeqByPageRef = useRef(new Map<number, number>());
+  const inFlightSavesByPageRef = useRef(new Map<number, number>());
+  const inFlightSavePromiseRef = useRef<Promise<void> | null>(null);
+  const lastSavedDigestRef = useRef<{ pageId: number; digest: string } | null>(null);
+  const loadedPageIdRef = useRef<number | null>(null);
 
-  const commitDoc = useCallback(
-    (nextDoc: EmbeddedGoogleDoc, syncPageTitle = false) => {
-      setDoc(nextDoc);
-      setIsPicking(false);
-      setShowCreateForm(false);
-      setError(null);
-      setDirectUrl('');
-      setNewDocTitle('');
-      onChangeRef.current(toStoredBlocks(nextDoc));
-      if (syncPageTitle && nextDoc.title) {
-        onTitleChangeRef.current?.(nextDoc.title);
-      }
-    },
-    []
-  );
-
-  const commitDocFromUrl = useCallback(
-    async (parsed: EmbeddedGoogleDoc) => {
-      commitDoc(parsed, false);
-      const token = getStoredGoogleToken();
-      if (!token) return;
-      const realName = await getGoogleDocName(token, parsed.docId);
-      if (realName) {
-        const updated: EmbeddedGoogleDoc = { ...parsed, title: realName };
-        setDoc((prev) => (prev?.docId === parsed.docId ? updated : prev));
-        onChangeRef.current(toStoredBlocks(updated));
-        onTitleChangeRef.current?.(realName);
-      }
-    },
-    [commitDoc]
-  );
-
-  const loadDocs = useCallback(async (queryText = '') => {
-    setLoading(true);
-    setError(null);
-    try {
-      const token = await ensureGoogleToken();
-      setConnected(true);
-      const items = await listGoogleDocs(token, queryText);
-      setDocs(items);
-    } catch (err) {
-      setError(
-        err instanceof Error ? err.message : 'Không thể kết nối Google Drive'
-      );
-    } finally {
-      setLoading(false);
-    }
+  const bumpPageSaveSeq = useCallback((targetPageId: number) => {
+    const next = (saveSeqByPageRef.current.get(targetPageId) ?? 0) + 1;
+    saveSeqByPageRef.current.set(targetPageId, next);
+    return next;
   }, []);
 
-  const handleCreateNewGoogleDoc = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setCreatingDoc(true);
-    setError(null);
-    try {
-      const token = await ensureGoogleToken();
-      setConnected(true);
-      const defaultName = `Tài liệu mới (${new Date().toLocaleDateString('vi-VN')})`;
-      const created = await createGoogleDoc(
-        token,
-        newDocTitle.trim() || defaultName
-      );
-      commitDoc(
-        {
-          docId: created.id,
-          title: created.name,
-          url: `https://docs.google.com/document/d/${created.id}/edit`,
-          mode: 'edit',
-        },
-        true
-      );
-    } catch (err) {
-      if (err instanceof Error && err.message === 'PERMISSION_REQUIRED') {
-        clearStoredGoogleToken();
-        setConnected(false);
-        setError(
-          'Phiên đăng nhập chưa có quyền tạo file trên Drive. Hãy bấm "Tạo & mở trong web" thêm lần nữa và tick chọn đầy đủ quyền trên cửa sổ Google.'
-        );
-      } else {
-        setError(
-          err instanceof Error ? err.message : 'Không thể tạo Google Docs mới'
-        );
+  const isPageSaveInFlight = useCallback((targetPageId: number) => {
+    return (inFlightSavesByPageRef.current.get(targetPageId) ?? 0) > 0;
+  }, []);
+
+  const persistSave = useCallback(
+    async (payload: { pageId: number; docJson: TiptapDocJson; wordCount: number }) => {
+      if (!payload.pageId) return;
+      const seq = bumpPageSaveSeq(payload.pageId);
+      const prevCount = inFlightSavesByPageRef.current.get(payload.pageId) ?? 0;
+      inFlightSavesByPageRef.current.set(payload.pageId, prevCount + 1);
+      setSaveState('saving');
+
+      const run = (async () => {
+        try {
+          const { doc: sanitizedDoc, strippedBase64Count } = sanitizeTiptapJson(
+            payload.docJson
+          );
+          const bytes = getJsonByteSize(sanitizedDoc);
+
+          if (bytes > MAX_PAGE_HARD_BYTES) {
+            if (saveSeqByPageRef.current.get(payload.pageId) === seq) {
+              setSaveState('error');
+              setNotice({
+                type: 'error',
+                text: `Nội dung trang (${Math.round(bytes / 1024)} KB) vượt giới hạn an toàn Firestore (1 MiB). Hãy rút gọn hoặc tách sang trang con.`,
+              });
+            }
+            return;
+          }
+
+          if (strippedBase64Count > 0) {
+            setNotice({
+              type: 'warn',
+              text: 'Đã tự động chặn dữ liệu ảnh base64 để tránh chạm giới hạn 1 MiB/document của Firestore.',
+            });
+          } else if (bytes > MAX_PAGE_WARN_BYTES) {
+            setNotice({
+              type: 'warn',
+              text: `Trang khá dài (${Math.round(bytes / 1024)} KB / 950 KB). Khuyến nghị tách bớt sang trang con để đồng bộ nhanh hơn.`,
+            });
+          } else if (saveSeqByPageRef.current.get(payload.pageId) === seq) {
+            setNotice(null);
+          }
+
+          if (saveSeqByPageRef.current.get(payload.pageId) !== seq) return;
+
+          const digest = computeDocDigest(sanitizedDoc);
+          lastSavedDigestRef.current = {
+            pageId: payload.pageId,
+            digest,
+          };
+
+          await onSaveDocRef.current(payload.pageId, {
+            docJson: sanitizedDoc,
+            wordCount: payload.wordCount,
+            contentVersion: 'tiptap-v1',
+          });
+
+          if (saveSeqByPageRef.current.get(payload.pageId) === seq) {
+            if (
+              pendingSaveRef.current?.pageId !== payload.pageId &&
+              dirtyPageIdRef.current === payload.pageId
+            ) {
+              dirtyPageIdRef.current = null;
+            }
+            setSaveState('saved');
+          }
+        } catch (err) {
+          if (saveSeqByPageRef.current.get(payload.pageId) === seq) {
+            setSaveState('error');
+            setNotice({
+              type: 'error',
+              text:
+                err instanceof Error
+                  ? `Không thể lưu tài liệu: ${err.message}`
+                  : 'Không thể lưu tài liệu. Vui lòng thử lại.',
+            });
+          }
+        } finally {
+          const cur = (inFlightSavesByPageRef.current.get(payload.pageId) ?? 1) - 1;
+          if (cur <= 0) {
+            inFlightSavesByPageRef.current.delete(payload.pageId);
+          } else {
+            inFlightSavesByPageRef.current.set(payload.pageId, cur);
+          }
+        }
+      })();
+
+      inFlightSavePromiseRef.current = run;
+      try {
+        await run;
+      } finally {
+        if (inFlightSavePromiseRef.current === run) {
+          inFlightSavePromiseRef.current = null;
+        }
       }
-    } finally {
-      setCreatingDoc(false);
+    },
+    [bumpPageSaveSeq]
+  );
+
+  const flushPendingSave = useCallback(async () => {
+    if (saveTimerRef.current) {
+      clearTimeout(saveTimerRef.current);
+      saveTimerRef.current = null;
     }
-  };
+    const pending = pendingSaveRef.current;
+    if (pending) {
+      pendingSaveRef.current = null;
+      await persistSave(pending);
+    }
+    if (inFlightSavePromiseRef.current) {
+      await inFlightSavePromiseRef.current;
+    }
+  }, [persistSave]);
 
-  const showPickerView = !doc || isPicking;
+  const scheduleDocSave = useCallback(
+    (
+      targetPageId: number,
+      docJson: TiptapDocJson,
+      wordCount: number,
+      immediate = false
+    ) => {
+      if (!targetPageId) return;
+      dirtyPageIdRef.current = targetPageId;
+      pendingSaveRef.current = {
+        pageId: targetPageId,
+        docJson,
+        wordCount,
+      };
+      if (saveTimerRef.current) {
+        clearTimeout(saveTimerRef.current);
+        saveTimerRef.current = null;
+      }
+      if (immediate) {
+        void flushPendingSave();
+        return;
+      }
+      saveTimerRef.current = setTimeout(() => {
+        saveTimerRef.current = null;
+        if (isComposingRef.current) return;
+        void flushPendingSave();
+      }, 380);
+    },
+    [flushPendingSave]
+  );
 
-  // Tự tải danh sách Drive khi mở trang trống (nếu đã đăng nhập Google trong phiên)
+  const handleClickInlineMath = useCallback((node: PmNode, pos: number) => {
+    setMathModal({
+      mode: 'inline',
+      initialLatex: String(node.attrs?.latex || ''),
+      pos,
+    });
+  }, []);
+
+  const handleClickBlockMath = useCallback((node: PmNode, pos: number) => {
+    setMathModal({
+      mode: 'block',
+      initialLatex: String(node.attrs?.latex || ''),
+      pos,
+    });
+  }, []);
+
+  const handleOpenMathModal = useCallback((mode: 'block' | 'inline') => {
+    setMathModal({
+      mode,
+      initialLatex: '',
+    });
+  }, []);
+
+  const extensions = useMemo(
+    () =>
+      createEditorExtensions({
+        onClickInlineMath: handleClickInlineMath,
+        onClickBlockMath: handleClickBlockMath,
+        onOpenMathModal: handleOpenMathModal,
+      }),
+    [handleClickInlineMath, handleClickBlockMath, handleOpenMathModal]
+  );
+
+  const initialDoc = useMemo(() => resolveInitialTiptapDoc(page), [page.id]);
+
+  const editor = useEditor({
+    extensions,
+    content: initialDoc,
+    immediatelyRender: true,
+    editorProps: {
+      attributes: {
+        class: 'ed-prosemirror',
+        lang: 'vi',
+        spellcheck: 'false',
+      },
+      handleClick: (_view, _pos, event) => {
+        const target = event.target as HTMLElement | null;
+        const anchor = target?.closest('a[href]') as HTMLAnchorElement | null;
+        if (anchor && (event.ctrlKey || event.metaKey)) {
+          event.preventDefault();
+          window.open(anchor.href, '_blank', 'noopener,noreferrer');
+          return true;
+        }
+        return false;
+      },
+      handlePaste: (_view, event) => {
+        const files = event.clipboardData?.files;
+        if (files && files.length > 0) {
+          const hasImage = Array.from(files).some((f) => f.type.startsWith('image/'));
+          if (hasImage) {
+            event.preventDefault();
+            setNotice({
+              type: 'warn',
+              text: 'Không dán ảnh trực tiếp dạng base64 vào tài liệu để tránh vượt giới hạn 1 MiB của Firestore. Hỗ trợ tải ảnh lên Google Drive sẽ có ở Đợt 2.',
+            });
+            return true;
+          }
+        }
+        return false;
+      },
+      handleDrop: (_view, event) => {
+        const files = event.dataTransfer?.files;
+        if (files && files.length > 0) {
+          const hasImage = Array.from(files).some((f) => f.type.startsWith('image/'));
+          if (hasImage) {
+            event.preventDefault();
+            setNotice({
+              type: 'warn',
+              text: 'Không kéo-thả ảnh trực tiếp dạng base64 vào tài liệu để tránh vượt giới hạn 1 MiB của Firestore.',
+            });
+            return true;
+          }
+        }
+        return false;
+      },
+    },
+    onFocus: () => {
+      isFocusedRef.current = true;
+    },
+    onBlur: () => {
+      isFocusedRef.current = false;
+      if (!isComposingRef.current) {
+        void flushPendingSave();
+      }
+    },
+    onSelectionUpdate: ({ editor: ed }) => {
+      setIsInTable(ed.isActive('table'));
+    },
+    onUpdate: ({ editor: ed }) => {
+      const json = ed.getJSON() as TiptapDocJson;
+      const plain = extractTextFromTiptapNode(json);
+      const stats = countWordsAndReadingTime(plain);
+      onStatsChangeRef.current?.(stats);
+      setIsInTable(ed.isActive('table'));
+      scheduleDocSave(pageIdRef.current, json, stats.wordCount, false);
+    },
+  });
+
+  // Gắn lắng nghe IME tiếng Việt trực tiếp trên ProseMirror DOM (Unikey / IBus / Telex / VNI)
   useEffect(() => {
-    if (showPickerView && getStoredGoogleToken()) {
-      void loadDocs();
-    }
-  }, [showPickerView, loadDocs]);
+    if (!editor || editor.isDestroyed) return;
+    const dom = editor.view.dom;
 
-  // Dán link Google Docs hợp lệ là tự động nhúng luôn
-  const handleUrlInputChange = (value: string) => {
-    setDirectUrl(value);
-    setError(null);
-    const parsed = parseGoogleDocUrl(value);
-    if (parsed) {
-      void commitDocFromUrl(parsed);
-    }
-  };
+    const onCompositionStart = () => {
+      isComposingRef.current = true;
+    };
+    const onCompositionEnd = () => {
+      isComposingRef.current = false;
+      const json = editor.getJSON() as TiptapDocJson;
+      const plain = extractTextFromTiptapNode(json);
+      const stats = countWordsAndReadingTime(plain);
+      onStatsChangeRef.current?.(stats);
+      scheduleDocSave(pageIdRef.current, json, stats.wordCount, false);
+    };
 
-  const handleUrlSubmit = (e: React.FormEvent) => {
-    e.preventDefault();
-    const parsed = parseGoogleDocUrl(directUrl);
-    if (!parsed) {
-      setError(
-        'Link Google Docs không hợp lệ (cần có dạng https://docs.google.com/document/d/...).'
-      );
+    dom.addEventListener('compositionstart', onCompositionStart);
+    dom.addEventListener('compositionend', onCompositionEnd);
+    return () => {
+      dom.removeEventListener('compositionstart', onCompositionStart);
+      dom.removeEventListener('compositionend', onCompositionEnd);
+    };
+  }, [editor, scheduleDocSave]);
+
+  // Đồng bộ nội dung khi đổi trang hoặc nhận thay đổi từ thiết bị khác (không ghi đè khi đang gõ/IME/tự lưu)
+  useEffect(() => {
+    if (!editor || editor.isDestroyed || !pageId) return;
+
+    const incomingDoc = resolveInitialTiptapDoc(page);
+    const incomingDigest = computeDocDigest(incomingDoc);
+    const isFreshLoad = loadedPageIdRef.current !== pageId;
+
+    if (isFreshLoad) {
+      void flushPendingSave();
+      loadedPageIdRef.current = pageId;
+      dirtyPageIdRef.current = null;
+      isComposingRef.current = false;
+      setSaveState('idle');
+      setNotice(null);
+
+      const currentDigest = computeDocDigest(editor.getJSON() as TiptapDocJson);
+      if (currentDigest !== incomingDigest) {
+        editor.commands.setContent(incomingDoc, { emitUpdate: false });
+      }
+      lastSavedDigestRef.current = { pageId, digest: incomingDigest };
+      const stats = countWordsAndReadingTime(extractTextFromTiptapNode(incomingDoc));
+      onStatsChangeRef.current?.(stats);
       return;
     }
-    void commitDocFromUrl(parsed);
-  };
 
-  const handleToggleMode = () => {
-    if (!doc) return;
-    commitDoc(
-      {
-        ...doc,
-        mode: doc.mode === 'edit' ? 'preview' : 'edit',
-      },
-      false
-    );
-  };
+    // Bỏ qua nếu chính là echo từ bản client vừa lưu
+    if (
+      lastSavedDigestRef.current &&
+      lastSavedDigestRef.current.pageId === pageId &&
+      lastSavedDigestRef.current.digest === incomingDigest
+    ) {
+      return;
+    }
 
-  const isDark = theme === 'dark';
-  const borderCol = isDark ? '#3a332a' : '#e5dcc8';
-  const surfaceBg = isDark ? '#26221d' : '#ffffff';
-  const subtleBg = isDark ? '#302a23' : '#faf6ec';
-  const textMain = isDark ? '#ece6db' : '#2c2620';
-  const textSub = isDark ? '#a69c8d' : '#7c7162';
+    // Không ghi đè nếu người dùng đang gõ, đang compose IME hoặc còn bản lưu đang chờ/chạy
+    if (
+      isFocusedRef.current ||
+      isComposingRef.current ||
+      editor.view.composing ||
+      dirtyPageIdRef.current === pageId ||
+      pendingSaveRef.current?.pageId === pageId ||
+      isPageSaveInFlight(pageId)
+    ) {
+      return;
+    }
 
-  const actionBtnStyle: React.CSSProperties = {
-    display: 'inline-flex',
-    alignItems: 'center',
-    gap: 5,
-    padding: '5px 10px',
-    fontSize: 12,
-    borderRadius: 8,
-    border: `1px solid ${borderCol}`,
-    backgroundColor: surfaceBg,
-    color: textMain,
-    cursor: 'pointer',
-    textDecoration: 'none',
-    whiteSpace: 'nowrap',
-  };
+    editor.commands.setContent(incomingDoc, { emitUpdate: false });
+    lastSavedDigestRef.current = { pageId, digest: incomingDigest };
+    const stats = countWordsAndReadingTime(extractTextFromTiptapNode(incomingDoc));
+    onStatsChangeRef.current?.(stats);
+  }, [
+    editor,
+    pageId,
+    page.docJson,
+    page.content,
+    page.updatedAt,
+    flushPendingSave,
+    isPageSaveInFlight,
+  ]);
 
-  // Giao diện mặc định khi trang chưa gắn file (hoặc khi bấm "Đổi file")
-  if (showPickerView) {
-    return (
-      <div className="editor-wrapper">
-        <div
-          style={{
-            flex: 1,
-            minHeight: 0,
-            overflowY: 'auto',
-            width: '100%',
-            boxSizing: 'border-box',
-            borderRadius: 14,
-            border: `1px solid ${borderCol}`,
-            backgroundColor: surfaceBg,
-            color: textMain,
-            padding: 18,
-          }}
-        >
-          <div
-            style={{
-              display: 'flex',
-              flexWrap: 'wrap',
-              alignItems: 'center',
-              justifyContent: 'space-between',
-              gap: 8,
-              marginBottom: 14,
-            }}
-          >
-            <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontWeight: 600, fontSize: 14 }}>
-              <FileText size={17} color="#2563eb" />
-              <span>Chọn hoặc tạo Google Docs mới (hiển thị trực tiếp trong web)</span>
-            </div>
-
-            <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-              <button
-                type="button"
-                onClick={() => {
-                  setShowCreateForm((v) => !v);
-                  setError(null);
-                }}
-                style={{
-                  ...actionBtnStyle,
-                  backgroundColor: '#2563eb',
-                  borderColor: '#2563eb',
-                  color: '#ffffff',
-                  fontWeight: 600,
-                }}
-                title="Tạo file Google Docs mới trên Drive và nhúng thẳng vào trang này"
-              >
-                <Plus size={14} />
-                Tạo Docs mới
-              </button>
-
-              {doc && isPicking && (
-                <button
-                  type="button"
-                  style={actionBtnStyle}
-                  onClick={() => setIsPicking(false)}
-                >
-                  <ArrowLeft size={13} />
-                  Quay lại
-                </button>
-              )}
-            </div>
-          </div>
-
-          {/* Thanh tạo Google Docs mới trực tiếp ngay trong web */}
-          {showCreateForm && (
-            <form
-              onSubmit={(e) => void handleCreateNewGoogleDoc(e)}
-              style={{
-                display: 'flex',
-                flexWrap: 'wrap',
-                alignItems: 'center',
-                gap: 8,
-                padding: 12,
-                marginBottom: 14,
-                borderRadius: 10,
-                border: '1px solid #93c5fd',
-                backgroundColor: isDark ? 'rgba(37, 99, 235, 0.14)' : '#eff6ff',
-              }}
-            >
-              <input
-                type="text"
-                autoFocus
-                value={newDocTitle}
-                onChange={(e) => setNewDocTitle(e.target.value)}
-                disabled={creatingDoc}
-                placeholder="Nhập tên tài liệu mới (bỏ trống sẽ tự đặt theo ngày)..."
-                style={{
-                  flex: 1,
-                  minWidth: 200,
-                  boxSizing: 'border-box',
-                  padding: '8px 10px',
-                  fontSize: 13,
-                  borderRadius: 8,
-                  border: `1px solid ${borderCol}`,
-                  backgroundColor: surfaceBg,
-                  color: textMain,
-                  outline: 'none',
-                }}
-              />
-              <button
-                type="submit"
-                disabled={creatingDoc}
-                style={{
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  gap: 6,
-                  padding: '8px 14px',
-                  fontSize: 13,
-                  fontWeight: 600,
-                  borderRadius: 8,
-                  border: 'none',
-                  backgroundColor: '#2563eb',
-                  color: '#ffffff',
-                  cursor: creatingDoc ? 'wait' : 'pointer',
-                  opacity: creatingDoc ? 0.7 : 1,
-                  whiteSpace: 'nowrap',
-                }}
-              >
-                {creatingDoc ? <Loader2 size={14} /> : <Plus size={14} />}
-                {creatingDoc ? 'Đang tạo...' : 'Tạo & mở trong web'}
-              </button>
-              <button
-                type="button"
-                disabled={creatingDoc}
-                onClick={() => setShowCreateForm(false)}
-                style={{
-                  padding: 7,
-                  borderRadius: 8,
-                  border: `1px solid ${borderCol}`,
-                  backgroundColor: surfaceBg,
-                  color: textSub,
-                  cursor: 'pointer',
-                  display: 'flex',
-                }}
-                title="Đóng"
-              >
-                <X size={14} />
-              </button>
-            </form>
-          )}
-
-          {/* Dán link Google Docs -> tự động nhúng ngay */}
-          <form
-            onSubmit={handleUrlSubmit}
-            style={{ display: 'flex', gap: 8, marginBottom: 16 }}
-          >
-            <div style={{ position: 'relative', flex: 1 }}>
-              <Link2
-                size={15}
-                color={textSub}
-                style={{ position: 'absolute', left: 10, top: 10, pointerEvents: 'none' }}
-              />
-              <input
-                type="text"
-                value={directUrl}
-                onChange={(e) => handleUrlInputChange(e.target.value)}
-                placeholder="Dán link Google Docs vào đây để tự động nhúng ngay..."
-                style={{
-                  width: '100%',
-                  boxSizing: 'border-box',
-                  padding: '8px 10px 8px 32px',
-                  fontSize: 13,
-                  borderRadius: 8,
-                  border: `1px solid ${borderCol}`,
-                  backgroundColor: subtleBg,
-                  color: textMain,
-                  outline: 'none',
-                }}
-              />
-            </div>
-            <button
-              type="submit"
-              style={{
-                padding: '8px 14px',
-                fontSize: 13,
-                fontWeight: 500,
-                borderRadius: 8,
-                border: `1px solid ${borderCol}`,
-                backgroundColor: subtleBg,
-                color: textMain,
-                cursor: 'pointer',
-                whiteSpace: 'nowrap',
-              }}
-            >
-              Nhúng
-            </button>
-          </form>
-
-          <div style={{ borderTop: `1px solid ${borderCol}`, paddingTop: 14 }}>
-            <div style={{ fontSize: 12, color: textSub, marginBottom: 10, fontWeight: 500 }}>
-              Hoặc chọn trực tiếp từ Google Drive:
-            </div>
-
-            {!connected ? (
-              <div style={{ textAlign: 'center', padding: '24px 0' }}>
-                <p style={{ fontSize: 13, color: textSub, marginBottom: 14 }}>
-                  Đăng nhập Google một lần để xem danh sách và tạo mới tài liệu Google Docs ngay trong web.
-                </p>
-                <button
-                  type="button"
-                  onClick={() => void loadDocs()}
-                  disabled={loading}
-                  style={{
-                    display: 'inline-flex',
-                    alignItems: 'center',
-                    gap: 8,
-                    padding: '9px 16px',
-                    fontSize: 13,
-                    fontWeight: 500,
-                    borderRadius: 8,
-                    border: 'none',
-                    backgroundColor: '#2563eb',
-                    color: '#ffffff',
-                    cursor: loading ? 'wait' : 'pointer',
-                    opacity: loading ? 0.7 : 1,
-                  }}
-                >
-                  {loading && <Loader2 size={15} />}
-                  Kết nối Google Drive
-                </button>
-              </div>
-            ) : (
-              <>
-                <form
-                  onSubmit={(e) => {
-                    e.preventDefault();
-                    void loadDocs(search);
-                  }}
-                  style={{ display: 'flex', gap: 8, marginBottom: 10 }}
-                >
-                  <div style={{ position: 'relative', flex: 1 }}>
-                    <Search
-                      size={15}
-                      color={textSub}
-                      style={{ position: 'absolute', left: 10, top: 10, pointerEvents: 'none' }}
-                    />
-                    <input
-                      type="text"
-                      value={search}
-                      onChange={(e) => setSearch(e.target.value)}
-                      placeholder="Tìm tên file Google Docs..."
-                      style={{
-                        width: '100%',
-                        boxSizing: 'border-box',
-                        padding: '8px 10px 8px 32px',
-                        fontSize: 13,
-                        borderRadius: 8,
-                        border: `1px solid ${borderCol}`,
-                        backgroundColor: subtleBg,
-                        color: textMain,
-                        outline: 'none',
-                      }}
-                    />
-                  </div>
-                  <button
-                    type="submit"
-                    disabled={loading}
-                    title="Làm mới danh sách"
-                    style={{
-                      padding: '8px 12px',
-                      borderRadius: 8,
-                      border: `1px solid ${borderCol}`,
-                      backgroundColor: subtleBg,
-                      color: textMain,
-                      cursor: 'pointer',
-                      display: 'flex',
-                      alignItems: 'center',
-                    }}
-                  >
-                    <RefreshCw size={15} />
-                  </button>
-                </form>
-
-                <div
-                  style={{
-                    display: 'flex',
-                    flexDirection: 'column',
-                    gap: 6,
-                  }}
-                >
-                  {loading && docs.length === 0 && (
-                    <div style={{ padding: 24, textAlign: 'center', fontSize: 13, color: textSub }}>
-                      Đang tải danh sách từ Google Drive...
-                    </div>
-                  )}
-
-                  {!loading && docs.length === 0 && (
-                    <div style={{ padding: 24, textAlign: 'center', fontSize: 13, color: textSub }}>
-                      Không tìm thấy file Google Docs nào.
-                    </div>
-                  )}
-
-                  {docs.map((item) => (
-                    <button
-                      key={item.id}
-                      type="button"
-                      onClick={() =>
-                        commitDoc(
-                          {
-                            docId: item.id,
-                            title: item.name,
-                            url: `https://docs.google.com/document/d/${item.id}/edit`,
-                            mode: 'edit',
-                          },
-                          true
-                        )
-                      }
-                      style={{
-                        width: '100%',
-                        textAlign: 'left',
-                        padding: '10px 12px',
-                        borderRadius: 10,
-                        border: `1px solid ${borderCol}`,
-                        backgroundColor: subtleBg,
-                        color: textMain,
-                        cursor: 'pointer',
-                      }}
-                    >
-                      <div
-                        style={{
-                          fontSize: 13.5,
-                          fontWeight: 600,
-                          whiteSpace: 'nowrap',
-                          overflow: 'hidden',
-                          textOverflow: 'ellipsis',
-                        }}
-                      >
-                        {item.name}
-                      </div>
-                      <div style={{ fontSize: 11.5, color: textSub, marginTop: 2 }}>
-                        Sửa lần cuối: {new Date(item.modifiedTime).toLocaleString('vi-VN')}
-                      </div>
-                    </button>
-                  ))}
-                </div>
-              </>
-            )}
-          </div>
-
-          {error && (
-            <div
-              style={{
-                marginTop: 12,
-                padding: '8px 10px',
-                borderRadius: 8,
-                fontSize: 12,
-                backgroundColor: isDark ? 'rgba(239, 68, 68, 0.15)' : '#fef2f2',
-                color: isDark ? '#f87171' : '#dc2626',
-              }}
-            >
-              {error}
-            </div>
-          )}
-        </div>
-      </div>
-    );
-  }
-
-  // Giao diện nhúng nguyên trang Google Docs phủ vừa khít khung trang
-  const iframeSrc =
-    doc.mode === 'edit'
-      ? `https://docs.google.com/document/d/${encodeURIComponent(doc.docId)}/edit`
-      : `https://docs.google.com/document/d/${encodeURIComponent(doc.docId)}/preview`;
-
-  const containerStyle: React.CSSProperties = isFullscreen
-    ? {
-        position: 'fixed',
-        inset: 0,
-        zIndex: 9998,
-        display: 'flex',
-        flexDirection: 'column',
-        backgroundColor: '#ffffff',
+  // Flush mọi thay đổi đang chờ khi ẩn tab hoặc unmount
+  useEffect(() => {
+    const handleVisibilityOrHide = () => {
+      if (document.visibilityState === 'hidden') {
+        void flushPendingSave();
       }
-    : {
-        width: '100%',
-        flex: 1,
-        minHeight: 0,
-        display: 'flex',
-        flexDirection: 'column',
-        borderRadius: 14,
-        overflow: 'hidden',
-        border: `1px solid ${borderCol}`,
-        backgroundColor: '#ffffff',
-      };
+    };
+    window.addEventListener('pagehide', handleVisibilityOrHide);
+    document.addEventListener('visibilitychange', handleVisibilityOrHide);
+    return () => {
+      window.removeEventListener('pagehide', handleVisibilityOrHide);
+      document.removeEventListener('visibilitychange', handleVisibilityOrHide);
+      void flushPendingSave();
+    };
+  }, [flushPendingSave]);
+
+  const handleSaveMath = (latex: string, modalState: MathModalState) => {
+    if (!editor || editor.isDestroyed) return;
+    if (modalState.mode === 'block') {
+      if (typeof modalState.pos === 'number') {
+        editor
+          .chain()
+          .focus()
+          .updateBlockMath({ latex, pos: modalState.pos })
+          .run();
+      } else {
+        editor.chain().focus().insertBlockMath({ latex }).run();
+      }
+    } else {
+      if (typeof modalState.pos === 'number') {
+        editor
+          .chain()
+          .focus()
+          .updateInlineMath({ latex, pos: modalState.pos })
+          .run();
+      } else {
+        const chain = editor.chain().focus();
+        if (!editor.state.selection.empty) {
+          chain.deleteSelection();
+        }
+        chain.insertInlineMath({ latex }).run();
+      }
+    }
+    setMathModal(null);
+  };
+
+  const handleDeleteMath = (modalState: MathModalState) => {
+    if (!editor || editor.isDestroyed || typeof modalState.pos !== 'number') {
+      setMathModal(null);
+      return;
+    }
+    if (modalState.mode === 'block') {
+      editor.chain().focus().deleteBlockMath({ pos: modalState.pos }).run();
+    } else {
+      editor.chain().focus().deleteInlineMath({ pos: modalState.pos }).run();
+    }
+    setMathModal(null);
+  };
 
   return (
-    <div className="editor-wrapper">
-      <div className="gdocs-embed-shell" style={containerStyle}>
-        <div
-          style={{
-            display: 'flex',
-            flexWrap: 'wrap',
-            alignItems: 'center',
-            justifyContent: 'space-between',
-            gap: 8,
-            padding: '7px 12px',
-            backgroundColor: subtleBg,
-            borderBottom: `1px solid ${borderCol}`,
-            color: textMain,
-            flexShrink: 0,
-          }}
-        >
-          <div
-            style={{
-              display: 'flex',
-              alignItems: 'center',
-              gap: 7,
-              minWidth: 0,
-              fontSize: 13,
-              fontWeight: 600,
-            }}
+    <div className={`editor-wrapper ed-root ${theme === 'dark' ? 'ed-dark' : 'ed-light'}`}>
+      {legacyGoogleDoc && (
+        <LegacyGoogleDocBanner
+          doc={legacyGoogleDoc}
+          onDetach={
+            onDetachLegacyGoogleDoc && pageId
+              ? () => void onDetachLegacyGoogleDoc(pageId)
+              : undefined
+          }
+        />
+      )}
+
+      {/* Thanh công cụ chèn nhanh khối + trạng thái lưu + bật/tắt Mục lục */}
+      <div className="ed-toolbar">
+        <div className="ed-toolbar-left">
+          <button
+            type="button"
+            className="ed-tool-chip"
+            onClick={() => handleOpenMathModal('block')}
+            title="Chèn Khối Toán học KaTeX (hoặc gõ /toan)"
           >
-            <FileText size={15} color="#2563eb" style={{ flexShrink: 0 }} />
-            <span
-              style={{
-                overflow: 'hidden',
-                textOverflow: 'ellipsis',
-                whiteSpace: 'nowrap',
-              }}
-            >
-              {doc.title}
-            </span>
-          </div>
+            <Radical size={13} />
+            <span>KaTeX</span>
+          </button>
+          <button
+            type="button"
+            className="ed-tool-chip"
+            onClick={() => editor?.chain().focus().setDetails().run()}
+            title="Chèn Danh sách Toggle đóng/mở (hoặc gõ /toggle)"
+          >
+            <ChevronRight size={13} />
+            <span>Toggle</span>
+          </button>
+          <button
+            type="button"
+            className="ed-tool-chip"
+            onClick={() =>
+              editor?.chain().focus().insertCallout({ icon: '💡', tone: 'teal' }).run()
+            }
+            title="Chèn Khối Callout ghi chú/mẹo (hoặc gõ /callout)"
+          >
+            <Lightbulb size={13} />
+            <span>Callout</span>
+          </button>
+          <button
+            type="button"
+            className="ed-tool-chip"
+            onClick={() =>
+              editor?.chain().focus().setCodeBlock({ language: 'python' }).run()
+            }
+            title="Chèn Khối Code tô màu cú pháp (hoặc gõ /code)"
+          >
+            <Code2 size={13} />
+            <span>Code</span>
+          </button>
+          <button
+            type="button"
+            className="ed-tool-chip"
+            onClick={() =>
+              editor
+                ?.chain()
+                .focus()
+                .insertTable({ rows: 3, cols: 3, withHeaderRow: true })
+                .run()
+            }
+            title="Chèn Bảng dữ liệu 3×3 (hoặc gõ /bang)"
+          >
+            <Table2 size={13} />
+            <span>Bảng</span>
+          </button>
+          <button
+            type="button"
+            className="ed-tool-chip"
+            onClick={() => editor?.chain().focus().toggleTaskList().run()}
+            title="Chèn Danh sách Checklist (hoặc gõ /todo)"
+          >
+            <ListChecks size={13} />
+            <span>Checklist</span>
+          </button>
+        </div>
 
-          <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 6 }}>
-            <button
-              type="button"
-              style={actionBtnStyle}
-              onClick={handleToggleMode}
-              title="Chuyển giữa chế độ chỉnh sửa đầy đủ và chế độ xem gọn"
-            >
-              {doc.mode === 'edit' ? <Eye size={13} /> : <Pencil size={13} />}
-              {doc.mode === 'edit' ? 'Xem gọn' : 'Chỉnh sửa'}
-            </button>
-
-            <button
-              type="button"
-              style={actionBtnStyle}
-              onClick={() => setReloadKey((k) => k + 1)}
-              title="Tải lại khung Google Docs"
-            >
-              <RotateCw size={13} />
-            </button>
-
-            <button
-              type="button"
-              style={{
-                ...actionBtnStyle,
-                backgroundColor: isFullscreen ? '#2563eb' : surfaceBg,
-                color: isFullscreen ? '#ffffff' : textMain,
-                borderColor: isFullscreen ? '#2563eb' : borderCol,
-              }}
-              onClick={() => setIsFullscreen((v) => !v)}
-              title="Phóng to toàn màn hình"
-            >
-              {isFullscreen ? <Minimize2 size={13} /> : <Maximize2 size={13} />}
-              {isFullscreen ? 'Thu gọn (Esc)' : 'Toàn màn hình'}
-            </button>
-
-            <a
-              href={doc.url}
-              target="_blank"
-              rel="noopener noreferrer"
-              style={actionBtnStyle}
-              title="Mở tài liệu ở tab mới"
-            >
-              <ExternalLink size={13} />
-              Tab mới
-            </a>
-
-            {!isFullscreen && (
-              <button
-                type="button"
-                style={actionBtnStyle}
-                onClick={() => setIsPicking(true)}
-                title="Đổi hoặc tạo tài liệu Google Docs khác"
-              >
-                <FolderOpen size={13} />
-                Đổi file
-              </button>
+        <div className="ed-toolbar-right">
+          <span className={`ed-save-badge ed-save-badge--${saveState}`}>
+            {saveState === 'saving' && (
+              <>
+                <Loader2 size={11} className="ed-spin" /> Đang lưu...
+              </>
             )}
+            {saveState === 'saved' && (
+              <>
+                <Check size={11} /> Đã lưu
+              </>
+            )}
+            {saveState === 'error' && (
+              <>
+                <AlertTriangle size={11} /> Lỗi lưu
+              </>
+            )}
+          </span>
+          <button
+            type="button"
+            className={`ed-tool-chip ${showToc ? 'is-active' : ''}`}
+            onClick={() => setShowToc((v) => !v)}
+            title="Hiện / ẩn khung Mục lục"
+          >
+            <ListTree size={13} />
+            <span>Mục lục</span>
+          </button>
+        </div>
+      </div>
+
+      {/* Thanh thao tác ngữ cảnh khi con trỏ đang nằm trong bảng */}
+      {isInTable && editor && (
+        <div className="ed-table-bar">
+          <span className="ed-table-bar-label">Bảng:</span>
+          <button
+            type="button"
+            className="ed-table-btn"
+            onClick={() => editor.chain().focus().addRowAfter().run()}
+          >
+            <Plus size={12} /> Hàng
+          </button>
+          <button
+            type="button"
+            className="ed-table-btn"
+            onClick={() => editor.chain().focus().addColumnAfter().run()}
+          >
+            <Plus size={12} /> Cột
+          </button>
+          <button
+            type="button"
+            className="ed-table-btn"
+            onClick={() => editor.chain().focus().deleteRow().run()}
+          >
+            Xóa hàng
+          </button>
+          <button
+            type="button"
+            className="ed-table-btn"
+            onClick={() => editor.chain().focus().deleteColumn().run()}
+          >
+            Xóa cột
+          </button>
+          <button
+            type="button"
+            className="ed-table-btn danger"
+            onClick={() => editor.chain().focus().deleteTable().run()}
+          >
+            <Trash2 size={12} /> Xóa bảng
+          </button>
+        </div>
+      )}
+
+      {notice && (
+        <div className={`ed-notice ed-notice--${notice.type}`}>
+          <AlertTriangle size={14} />
+          <span>{notice.text}</span>
+        </div>
+      )}
+
+      <div className={`ed-stage ${showToc ? 'with-toc' : 'no-toc'}`}>
+        <div ref={scrollContainerRef} className="ed-scroll-pane">
+          <div className="ed-canvas">
+            <EditorContent editor={editor} />
           </div>
         </div>
 
-        <iframe
-          key={`${doc.docId}-${doc.mode}-${reloadKey}`}
-          src={iframeSrc}
-          title={doc.title}
-          allow="clipboard-read; clipboard-write"
-          style={{
-            width: '100%',
-            flex: 1,
-            minHeight: 0,
-            border: 'none',
-            display: 'block',
-            backgroundColor: '#ffffff',
-          }}
-        />
+        {showToc && (
+          <div className="ed-toc-column">
+            <TableOfContents
+              editor={editor}
+              scrollContainerRef={scrollContainerRef}
+            />
+          </div>
+        )}
       </div>
+
+      <EditorBubbleMenu
+        editor={editor}
+        onOpenInlineMath={(selectedText) =>
+          setMathModal({
+            mode: 'inline',
+            initialLatex: selectedText,
+          })
+        }
+      />
+
+      <MathEditPopover
+        state={mathModal}
+        onClose={() => setMathModal(null)}
+        onSave={handleSaveMath}
+        onDelete={handleDeleteMath}
+      />
     </div>
   );
 }

@@ -40,7 +40,7 @@ export function Guide() {
             </tr>
             <tr>
               <td><kbd>Esc</kbd></td>
-              <td>Đóng hộp thoại (Cài đặt, Quick Capture) hoặc thoát chế độ Toàn màn hình Google Docs</td>
+              <td>Đóng hộp thoại (Cài đặt, Quick Capture, sửa công thức KaTeX)</td>
             </tr>
             <tr>
               <td><kbd>Ctrl</kbd> + <kbd>Z</kbd> / <kbd>Y</kbd> / <kbd>Del</kbd></td>
@@ -101,11 +101,12 @@ export function Guide() {
       </section>
 
       <section className="guide-section">
-        <h2><Link2 size={18} /> 3. Tài liệu Google Docs &amp; Liên kết chéo [[...]]</h2>
+        <h2><Link2 size={18} /> 3. Trình soạn thảo Tài liệu (Tiptap 3) &amp; Liên kết chéo [[...]]</h2>
         <ul>
-          <li><strong>Nhúng nguyên trang Google Docs:</strong> Bấm <em>Tạo trang tài liệu</em> rồi chọn file từ Drive, dán link hoặc bấm <strong>Tạo Docs mới</strong> ngay trong web — tên trang sẽ tự đặt theo tên file.</li>
-          <li><strong>Phân loại &amp; Tổ chức:</strong> Gắn loại đối tượng (📄 Tài liệu, 🎓 Môn học, 🚀 Dự án, 📚 Sách, 💡 Ý tưởng), gắn Mảng cuộc sống, tag, ghim trang hoặc tạo trang con lồng nhau ở Sidebar.</li>
-          <li><strong>Liên kết hai chiều <code>[[Tên]]</code>:</strong> Gõ <code>[[Tên trang/người/mục tiêu/sơ đồ]]</code> trong Nhật ký, Ghi chú nhanh hoặc dòng tóm tắt trang để tạo chip nhảy nhanh; bấm nút <strong>Backlinks</strong> ở đầu trang để xem mọi nơi đang nhắc tới trang đó.</li>
+          <li><strong>Soạn thảo khối hiện đại:</strong> Gõ <kbd>/</kbd> để chèn nhanh <em>Khối Toán học (KaTeX)</em>, <em>Danh sách Toggle đóng/mở</em>, <em>Callout ghi chú/mẹo</em>, <em>Code highlight</em>, <em>Bảng dữ liệu</em>, <em>Checklist</em>; bôi đen văn bản để mở thanh định dạng nổi (in đậm, nghiêng, chỉ số trên/dưới, inline KaTeX, màu sắc, liên kết).</li>
+          <li><strong>Mục lục &amp; Thống kê tự động:</strong> Các tiêu đề H1/H2/H3 tự động lập <em>Mục lục</em> bên phải để nhảy nhanh; đầu trang hiển thị đường dẫn phân cấp, số từ và thời gian đọc ước tính.</li>
+          <li><strong>Tương thích Google Docs cũ:</strong> Mọi trang từng gắn Google Docs vẫn giữ nguyên nút <em>Mở Google Docs</em> ở tab mới, không làm mất dữ liệu cũ.</li>
+          <li><strong>Liên kết hai chiều <code>[[Tên]]</code>:</strong> Gõ <code>[[Tên trang/người/mục tiêu/sơ đồ]]</code> trong tài liệu, Nhật ký, Ghi chú nhanh hoặc dòng tóm tắt để nối chéo tri thức và xem tại mục <strong>Backlinks</strong>.</li>
         </ul>
       </section>
 
@@ -130,7 +131,7 @@ export function Guide() {
       <div className="guide-tip">
         <Sparkles size={16} />
         <span>
-          Mẹo trên Firefox: nếu khung Google Docs nhúng yêu cầu đăng nhập lại, hãy bấm biểu tượng <strong>cái khiên</strong> bên trái thanh địa chỉ và tắt <em>Enhanced Tracking Protection</em> cho trang web này rồi bấm nút tải lại khung.
+          Mẹo soạn thảo nhanh: Gõ <kbd>/</kbd> ở đầu hoặc giữa dòng để mở menu chèn khối (gõ không dấu như <code>/toan</code>, <code>/meo</code>, <code>/bang</code> đều lọc được), bấm trực tiếp vào bất kỳ công thức KaTeX nào để chỉnh sửa LaTeX kèm xem trước trực tiếp.
         </span>
       </div>
     </div>

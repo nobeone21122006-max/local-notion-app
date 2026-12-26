@@ -2,6 +2,7 @@ import React from 'react';
 import ReactDOM from 'react-dom/client';
 import App from './App';
 import { FocusProvider } from './contexts/FocusContext';
+import 'katex/dist/katex.min.css';
 import './index.css';
 import './styles/phase1.css';
 import './styles/phase2.css';
@@ -10,6 +11,7 @@ import './styles/phase4.css';
 import './styles/profile.css';
 import './styles/mobile.css';
 import './styles/ai.css';
+import './styles/editor.css';
 
 class RootErrorBoundary extends React.Component<
   { children: React.ReactNode },
