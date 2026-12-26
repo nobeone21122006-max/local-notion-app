@@ -81,6 +81,10 @@ export function Guide() {
               <td>Chuyển đổi giữa <strong>Tháng / Tuần / Ngày</strong>; hiện sự kiện, mốc Countdown, tâm trạng nhật ký và cho phép kéo thả khối giờ công việc trực tiếp.</td>
             </tr>
             <tr>
+              <td><strong>Tài chính</strong></td>
+              <td>Kiểm soát thu chi &amp; 3 giỏ <strong>Flex Budgeting</strong> (Cố định / Tích lũy / Linh hoạt), nhập nhanh 1 dòng (<code>35k cà phê #clb ví bank</code>), Pace Bar, Khoản cố định định kỳ, chuyển ví nội bộ và xuất <code>.csv</code>.</td>
+            </tr>
+            <tr>
               <td><strong>Quan hệ (CRM)</strong></td>
               <td>Lưu gia đình, bạn bè, mentor, CLB; tự nhắc <strong>sinh nhật sắp tới</strong> &amp; <strong>quá hạn hỏi thăm</strong>; ghi chuyện muốn hỏi lần tới và ghi chú riêng tư có mã hóa E2EE.</td>
             </tr>

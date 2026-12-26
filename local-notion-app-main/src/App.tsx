@@ -13,6 +13,7 @@ import {
 import { useIsMobile } from './hooks/useIsMobile';
 import { useFocus } from './contexts/FocusContext';
 import { CrmView } from './components/CrmView';
+import { FinanceView } from './components/FinanceView';
 import { WhiteboardView } from './components/WhiteboardView';
 import { InsightsView } from './components/InsightsView';
 import { WikiLinksBar } from './components/WikiLinksBar';
@@ -59,6 +60,7 @@ import {
   Info,
   ExternalLink,
   Lock,
+  Wallet,
 } from 'lucide-react';
 import {
   db,
@@ -93,7 +95,7 @@ import {
 } from './utils/firebase.ts';
 import { startFirestoreSync, type SyncStatus } from './utils/firebaseSync';
 
-type ActiveView = 'dashboard' | 'tasks' | 'journal' | 'planner' | 'calendar' | 'crm' | 'whiteboard' | 'insights' | 'profile' | 'page' | 'guide';
+type ActiveView = 'dashboard' | 'tasks' | 'journal' | 'planner' | 'calendar' | 'finance' | 'crm' | 'whiteboard' | 'insights' | 'profile' | 'page' | 'guide';
 
 export default function App() {
   const pages = useLiveQuery(() => db.pages.toArray());
@@ -739,6 +741,15 @@ export default function App() {
               <span>Bảng lịch</span>
             </button>
             <button
+              className={`guide-nav-btn ${activeView === 'finance' ? 'active' : ''}`}
+              onClick={() => setActiveView('finance')}
+            >
+              <span className="nav-icon-badge icon-finance">
+                <Wallet size={14} />
+              </span>
+              <span>Tài chính</span>
+            </button>
+            <button
               className={`guide-nav-btn ${activeView === 'crm' ? 'active' : ''}`}
               onClick={() => setActiveView('crm')}
             >
@@ -930,6 +941,8 @@ export default function App() {
           <PlannerView />
         ) : activeView === 'calendar' ? (
           <CalendarView />
+        ) : activeView === 'finance' ? (
+          <FinanceView />
         ) : activeView === 'crm' ? (
           <CrmView />
         ) : activeView === 'whiteboard' ? (

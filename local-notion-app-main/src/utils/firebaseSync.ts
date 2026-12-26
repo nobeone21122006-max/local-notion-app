@@ -6,7 +6,12 @@ import {
   setDoc,
   type Unsubscribe,
 } from 'firebase/firestore';
-import { db, type FocusSession, type Page } from '../db';
+import {
+  db,
+  type FinanceTransaction,
+  type FocusSession,
+  type Page,
+} from '../db';
 import { firestore } from './firebase.ts';
 import { getJsonByteSize, MAX_PAGE_HARD_BYTES } from './tiptapContent';
 
@@ -26,6 +31,25 @@ const CLIENT_ID =
 const DEBOUNCE_MS = 1500;
 const FOCUS_SHARD_PREFIX = 'focus_';
 const PAGE_SHARD_PREFIX = 'page_';
+const FINANCE_TX_SHARD_PREFIX = 'fin_tx_';
+const FINANCE_LWW_TABLES = new Set([
+  'financeCategories',
+  'financeBudgets',
+  'financeRecurring',
+]);
+
+function getFinanceTxShardKey(monthKey: string): string {
+  const safe = /^\d{4}-\d{2}$/.test(monthKey)
+    ? monthKey.replace('-', '_')
+    : new Date().toISOString().slice(0, 7).replace('-', '_');
+  return `${FINANCE_TX_SHARD_PREFIX}${safe}`;
+}
+
+function parseFinanceMonthKeyFromShard(shardKey: string): string | null {
+  const m = shardKey.match(/^fin_tx_(\d{4})_(\d{2})$/);
+  if (!m) return null;
+  return `${m[1]}-${m[2]}`;
+}
 
 function sanitizeForFirestore<T>(data: T): T {
   return JSON.parse(JSON.stringify(data));
@@ -78,6 +102,7 @@ export function startFirestoreSync(
   const hookCleanups: Array<() => void> = [];
   const knownFocusShards = new Set<string>();
   const knownPageShards = new Set<string>();
+  const knownFinanceTxShards = new Set<string>();
   const lastPushedPageUpdatedAt = new Map<number, number>();
   let hasMigratedAllPagesToShards = false;
   let unsubscribeSnapshot: Unsubscribe | null = null;
@@ -223,6 +248,57 @@ export function startFirestoreSync(
     }
   };
 
+  // Tách bảng financeTransactions theo từng tháng (fin_tx_YYYY_MM) + không bao giờ nuốt lỗi
+  const pushFinanceTransactionsSharded = async () => {
+    if (stopped) return;
+    try {
+      onStatus({ state: 'syncing', message: 'Đang đồng bộ giao dịch tài chính...' });
+      const rows = await db.financeTransactions.toArray();
+      const grouped = new Map<string, FinanceTransaction[]>();
+
+      for (const row of rows) {
+        const mKey = row.monthKey || row.date?.slice(0, 7) || '';
+        const shardKey = getFinanceTxShardKey(mKey);
+        const list = grouped.get(shardKey) || [];
+        list.push(row);
+        grouped.set(shardKey, list);
+        knownFinanceTxShards.add(shardKey);
+      }
+
+      for (const key of knownFinanceTxShards) {
+        if (!grouped.has(key)) {
+          grouped.set(key, []);
+        }
+      }
+
+      for (const [shardKey, monthRows] of grouped.entries()) {
+        if (stopped) return;
+        const cleanRows = sanitizeForFirestore(monthRows);
+        if (getJsonByteSize(cleanRows) > MAX_PAGE_HARD_BYTES) {
+          throw new Error(`Shard ${shardKey} vượt giới hạn 1 MiB của Firestore.`);
+        }
+        const docRef = doc(fs, 'users', uid, 'tables', shardKey);
+        await setDoc(docRef, {
+          rows: cleanRows,
+          updatedAt: Date.now(),
+          clientId: CLIENT_ID,
+          sharded: true,
+        });
+      }
+      markSynced();
+    } catch (err: any) {
+      console.error('[FirestoreSync] Lỗi đồng bộ financeTransactions:', err);
+      if (!stopped) {
+        onStatus({
+          state: navigator.onLine ? 'error' : 'offline',
+          message: navigator.onLine
+            ? `Lỗi đồng bộ Tài chính: ${err?.message || 'Không xác định'}`
+            : 'Đang ngoại tuyến (lưu cục bộ)',
+        });
+      }
+    }
+  };
+
   const pushTable = async (tableName: string) => {
     if (stopped) return;
     if (tableName === 'focusSessions') {
@@ -231,6 +307,10 @@ export function startFirestoreSync(
     }
     if (tableName === 'pages') {
       await pushPagesSharded();
+      return;
+    }
+    if (tableName === 'financeTransactions') {
+      await pushFinanceTransactionsSharded();
       return;
     }
 
@@ -300,6 +380,8 @@ export function startFirestoreSync(
           knownFocusShards.add(name);
         } else if (name.startsWith(PAGE_SHARD_PREFIX)) {
           knownPageShards.add(name);
+        } else if (name.startsWith(FINANCE_TX_SHARD_PREFIX)) {
+          knownFinanceTxShards.add(name);
         }
       }
       if (knownPageShards.size > 0) {
@@ -331,6 +413,15 @@ export function startFirestoreSync(
           }
           continue;
         }
+        if (table.name === 'financeTransactions') {
+          const localTxs = await db.financeTransactions.toArray();
+          const hasAnyRemoteFinTx =
+            knownFinanceTxShards.size > 0 || remoteNames.has('financeTransactions');
+          if (!hasAnyRemoteFinTx && localTxs.length > 0) {
+            await pushFinanceTransactionsSharded();
+          }
+          continue;
+        }
         if (!remoteNames.has(table.name)) {
           const localRows = await table.toArray();
           if (localRows.length > 0) {
@@ -351,6 +442,7 @@ export function startFirestoreSync(
             return;
           }
 
+          try {
           for (const change of changedDocs) {
             if (change.type === 'removed') continue;
             const docId = change.doc.id;
@@ -358,6 +450,73 @@ export function startFirestoreSync(
 
             if (data?.clientId === CLIENT_ID) continue;
             if (!Array.isArray(data?.rows)) continue;
+
+            // Nhận shard theo tháng cho financeTransactions (fin_tx_YYYY_MM) với merge LWW theo updatedAt + deletedAt
+            if (docId.startsWith(FINANCE_TX_SHARD_PREFIX)) {
+              const monthKey = parseFinanceMonthKeyFromShard(docId);
+              if (!monthKey) continue;
+              knownFinanceTxShards.add(docId);
+
+              applyingRemote.add('financeTransactions');
+              try {
+                await db.transaction('rw', db.financeTransactions, async () => {
+                  const localMonthRows = await db.financeTransactions
+                    .where('monthKey')
+                    .equals(monthKey)
+                    .toArray();
+                  const localMap = new Map(localMonthRows.map((r) => [r.id, r]));
+                  const toPut: FinanceTransaction[] = [];
+
+                  for (const incoming of data.rows as FinanceTransaction[]) {
+                    if (!incoming || typeof incoming.id !== 'string') continue;
+                    const local = localMap.get(incoming.id);
+                    if (!local || (incoming.updatedAt ?? 0) >= (local.updatedAt ?? 0)) {
+                      toPut.push(incoming);
+                    }
+                  }
+                  if (toPut.length > 0) {
+                    await db.financeTransactions.bulkPut(toPut);
+                  }
+                });
+              } finally {
+                applyingRemote.delete('financeTransactions');
+              }
+              continue;
+            }
+
+            if (docId === 'financeTransactions' && knownFinanceTxShards.size > 0) {
+              continue;
+            }
+
+            // Merge LWW theo updatedAt + soft-delete deletedAt cho các bảng cấu hình Tài chính
+            if (FINANCE_LWW_TABLES.has(docId)) {
+              const finTable = db.tables.find((t) => t.name === docId);
+              if (!finTable) continue;
+              applyingRemote.add(docId);
+              try {
+                await db.transaction('rw', finTable, async () => {
+                  const localRows = await finTable.toArray();
+                  const localMap = new Map<string, any>();
+                  for (const r of localRows) {
+                    if (r && typeof r.id === 'string') localMap.set(r.id, r);
+                  }
+                  const toPut: any[] = [];
+                  for (const incoming of data.rows) {
+                    if (!incoming || typeof incoming.id !== 'string') continue;
+                    const local = localMap.get(incoming.id);
+                    if (!local || (incoming.updatedAt ?? 0) >= (local.updatedAt ?? 0)) {
+                      toPut.push(incoming);
+                    }
+                  }
+                  if (toPut.length > 0) {
+                    await finTable.bulkPut(toPut);
+                  }
+                });
+              } finally {
+                applyingRemote.delete(docId);
+              }
+              continue;
+            }
 
             // Nhận shard theo tháng cho focusSessions (focus_YYYY_MM)
             if (docId.startsWith(FOCUS_SHARD_PREFIX)) {
@@ -436,6 +595,15 @@ export function startFirestoreSync(
           }
 
           markSynced();
+          } catch (applyErr: any) {
+            console.error('[FirestoreSync] Lỗi áp dụng dữ liệu từ Cloud:', applyErr);
+            if (!stopped) {
+              onStatus({
+                state: 'error',
+                message: `Lỗi áp dụng đồng bộ Cloud: ${applyErr?.message || 'Không xác định'}`,
+              });
+            }
+          }
         },
         (err) => {
           if (!stopped) {

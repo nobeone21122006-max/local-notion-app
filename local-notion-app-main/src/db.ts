@@ -296,6 +296,82 @@ export interface UserProfile {
   updatedAt: number;
 }
 
+// --- MỤC TÀI CHÍNH CÁ NHÂN (OFFLINE-FIRST, INTEGER VND, SOFT-DELETE) ---
+export type FinanceTxType = 'expense' | 'income' | 'transfer';
+export type FinanceBucket = 'fixed' | 'sinking' | 'flex' | 'income' | 'transfer';
+export type FinanceWalletKind = 'cash' | 'bank' | 'ewallet';
+
+export interface FinanceWallet {
+  id: string;
+  name: string;
+  icon: string;
+  kind: FinanceWalletKind;
+  initialBalance: number; // integer VND
+}
+
+export interface FinanceTransaction {
+  id: string; // UUID ổn định tránh xung đột offline giữa nhiều thiết bị
+  date: string; // YYYY-MM-DD
+  monthKey: string; // YYYY-MM
+  type: FinanceTxType;
+  amount: number; // integer VND >= 0
+  bucket: FinanceBucket;
+  categoryId: string;
+  walletId: string;
+  toWalletId?: string; // Dùng cho chuyển ví (type === 'transfer')
+  note: string;
+  tags: string[];
+  recurringId?: string;
+  updatedAt: number;
+  deletedAt?: number | null;
+}
+
+export interface FinanceCategory {
+  id: string;
+  name: string;
+  icon: string;
+  color: string;
+  type: 'expense' | 'income';
+  defaultBucket: 'fixed' | 'sinking' | 'flex' | 'income';
+  keywords?: string[];
+  isSystem?: boolean;
+  sortOrder: number;
+  updatedAt: number;
+  deletedAt?: number | null;
+}
+
+export interface FinanceBudget {
+  id: string; // 'YYYY-MM' cho ngân sách tháng hoặc '_config' cho danh sách ví & mặc định
+  monthKey: string;
+  cycleStartDay: number; // 1..28
+  incomeTarget: number; // integer VND >= 0
+  fixedLimit: number; // integer VND >= 0
+  sinkingLimit: number; // integer VND >= 0
+  flexLimit: number; // integer VND >= 0
+  categoryLimits?: Record<string, number>;
+  wallets?: FinanceWallet[];
+  updatedAt: number;
+  deletedAt?: number | null;
+}
+
+export interface FinanceRecurring {
+  id: string;
+  title: string;
+  amount: number; // integer VND >= 0
+  type: 'expense' | 'income';
+  bucket: 'fixed' | 'sinking' | 'flex' | 'income';
+  categoryId: string;
+  walletId: string;
+  dayOfMonth: number; // 1..31
+  frequency: 'monthly' | 'weekly';
+  nextDueDate: string; // YYYY-MM-DD
+  lastPaidDate?: string; // YYYY-MM-DD
+  lastPaidMonthKey?: string; // YYYY-MM (chặn tạo trùng trong cùng kỳ)
+  active: boolean;
+  updatedAt: number;
+  deletedAt?: number | null;
+}
+
 export const DEFAULT_RULE_CATEGORIES = [
   { id: 'life', label: 'Quy tắc sống', icon: '🧭', color: '#2563eb' },
   { id: 'study', label: 'Quy tắc học & Deep Work', icon: '📚', color: '#7c3aed' },
@@ -397,6 +473,10 @@ const db = new Dexie('LocalNotionDB') as Dexie & {
   people: EntityTable<PersonContact, 'id'>;
   whiteboards: EntityTable<WhiteboardMeta, 'id'>;
   userProfile: EntityTable<UserProfile, 'id'>;
+  financeTransactions: EntityTable<FinanceTransaction, 'id'>;
+  financeCategories: EntityTable<FinanceCategory, 'id'>;
+  financeBudgets: EntityTable<FinanceBudget, 'id'>;
+  financeRecurring: EntityTable<FinanceRecurring, 'id'>;
 };
 
 db.version(1).stores({
@@ -652,6 +732,31 @@ db.version(13)
       });
   });
 
+// Version 14: Thêm 4 bảng Tài chính cá nhân (VND integer, updatedAt, soft-delete deletedAt)
+db.version(14).stores({
+  pages: '++id, title, parentId, isPinned, *tags, entityType, areaId, updatedAt',
+  events: '++id, date, title, *tags',
+  journals: '++id, &date, mood, updatedAt',
+  habits: '++id, name, category, type, areaId, goalId',
+  goals: '++id, title, category, areaId, updatedAt',
+  quickNotes: '++id, createdAt',
+  courses: '++id, semester, name, status',
+  achievements: '++id, type, title, createdAt',
+  vaultConfig: 'id',
+  vaultItems: '++id, updatedAt',
+  countdowns: '++id, targetDate, updatedAt',
+  focusSessions: '++id, startedAt, mode, completed, taskId, areaId, goalId',
+  lifeAreas: '++id, name, createdAt',
+  tasks: '++id, date, status, priority, eisenhower, areaId, goalId, githubIssueId, updatedAt',
+  people: '++id, name, relation, birthday, lastContactAt, updatedAt',
+  whiteboards: '++id, title, areaId, updatedAt',
+  userProfile: 'id',
+  financeTransactions: 'id, date, monthKey, type, bucket, categoryId, walletId, updatedAt, deletedAt',
+  financeCategories: 'id, type, defaultBucket, sortOrder, updatedAt, deletedAt',
+  financeBudgets: 'id, monthKey, updatedAt, deletedAt',
+  financeRecurring: 'id, nextDueDate, active, updatedAt, deletedAt',
+});
+
 const DEFAULT_LIFE_AREAS: Array<Omit<LifeArea, 'id' | 'createdAt'>> = [
   { name: 'Đại học & GPA', color: '#3b82f6', icon: '🎓' },
   { name: 'Code & Kỹ năng', color: '#8b5cf6', icon: '💻' },
@@ -779,6 +884,10 @@ async function buildFullBackupPayload() {
     people,
     whiteboards,
     userProfile,
+    financeTransactions,
+    financeCategories,
+    financeBudgets,
+    financeRecurring,
   ] = await Promise.all([
     db.pages.toArray(),
     db.events.toArray(),
@@ -797,6 +906,10 @@ async function buildFullBackupPayload() {
     db.people.toArray(),
     db.whiteboards.toArray(),
     db.userProfile.toArray(),
+    db.financeTransactions.toArray(),
+    db.financeCategories.toArray(),
+    db.financeBudgets.toArray(),
+    db.financeRecurring.toArray(),
   ]);
   return {
     pages,
@@ -816,6 +929,10 @@ async function buildFullBackupPayload() {
     people,
     whiteboards,
     userProfile,
+    financeTransactions,
+    financeCategories,
+    financeBudgets,
+    financeRecurring,
   };
 }
 
@@ -902,6 +1019,18 @@ export async function importDatabase(file: File) {
   const people: PersonContact[] = Array.isArray(parsed?.people) ? parsed.people : [];
   const whiteboards: WhiteboardMeta[] = Array.isArray(parsed?.whiteboards) ? parsed.whiteboards : [];
   const userProfile: UserProfile[] = Array.isArray(parsed?.userProfile) ? parsed.userProfile : [];
+  const financeTransactions: FinanceTransaction[] = Array.isArray(parsed?.financeTransactions)
+    ? parsed.financeTransactions
+    : [];
+  const financeCategories: FinanceCategory[] = Array.isArray(parsed?.financeCategories)
+    ? parsed.financeCategories
+    : [];
+  const financeBudgets: FinanceBudget[] = Array.isArray(parsed?.financeBudgets)
+    ? parsed.financeBudgets
+    : [];
+  const financeRecurring: FinanceRecurring[] = Array.isArray(parsed?.financeRecurring)
+    ? parsed.financeRecurring
+    : [];
 
   await db.transaction(
     'rw',
@@ -923,6 +1052,10 @@ export async function importDatabase(file: File) {
       db.people,
       db.whiteboards,
       db.userProfile,
+      db.financeTransactions,
+      db.financeCategories,
+      db.financeBudgets,
+      db.financeRecurring,
     ],
     async () => {
       for (const page of pages) {
@@ -1140,6 +1273,50 @@ export async function importDatabase(file: File) {
             ...userProfile[0],
             id: 'main',
             updatedAt: userProfile[0].updatedAt || Date.now(),
+          });
+        }
+      }
+      for (const cat of financeCategories) {
+        if (cat && typeof cat.id === 'string' && cat.name) {
+          await db.financeCategories.put({
+            ...cat,
+            updatedAt: cat.updatedAt || Date.now(),
+            deletedAt: cat.deletedAt ?? null,
+          });
+        }
+      }
+      for (const bud of financeBudgets) {
+        if (bud && typeof bud.id === 'string') {
+          await db.financeBudgets.put({
+            ...bud,
+            incomeTarget: Math.max(0, Math.round(Number(bud.incomeTarget) || 0)),
+            fixedLimit: Math.max(0, Math.round(Number(bud.fixedLimit) || 0)),
+            sinkingLimit: Math.max(0, Math.round(Number(bud.sinkingLimit) || 0)),
+            flexLimit: Math.max(0, Math.round(Number(bud.flexLimit) || 0)),
+            updatedAt: bud.updatedAt || Date.now(),
+            deletedAt: bud.deletedAt ?? null,
+          });
+        }
+      }
+      for (const rec of financeRecurring) {
+        if (rec && typeof rec.id === 'string' && rec.title) {
+          await db.financeRecurring.put({
+            ...rec,
+            amount: Math.max(0, Math.round(Number(rec.amount) || 0)),
+            updatedAt: rec.updatedAt || Date.now(),
+            deletedAt: rec.deletedAt ?? null,
+          });
+        }
+      }
+      for (const tx of financeTransactions) {
+        if (tx && typeof tx.id === 'string' && tx.date) {
+          await db.financeTransactions.put({
+            ...tx,
+            amount: Math.max(0, Math.round(Number(tx.amount) || 0)),
+            monthKey: tx.monthKey || tx.date.slice(0, 7),
+            tags: Array.isArray(tx.tags) ? tx.tags : [],
+            updatedAt: tx.updatedAt || Date.now(),
+            deletedAt: tx.deletedAt ?? null,
           });
         }
       }

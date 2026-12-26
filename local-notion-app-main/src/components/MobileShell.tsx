@@ -23,6 +23,7 @@ import {
   X,
   ArrowLeft,
   Trash2,
+  Wallet,
 } from 'lucide-react';
 import {
   ENTITY_TYPE_META,
@@ -40,6 +41,7 @@ export type MobileActiveView =
   | 'journal'
   | 'planner'
   | 'calendar'
+  | 'finance'
   | 'crm'
   | 'whiteboard'
   | 'insights'
@@ -53,6 +55,7 @@ const VIEW_TITLES: Record<MobileActiveView, string> = {
   journal: 'Nhật ký',
   planner: 'Mục tiêu & Thói quen',
   calendar: 'Bảng lịch',
+  finance: 'Tài chính',
   crm: 'Quan hệ (CRM)',
   whiteboard: 'Bảng trắng',
   insights: 'Thống kê Insights',
@@ -157,7 +160,7 @@ export function MobileBottomNav({
 }: MobileBottomNavProps) {
   const isMoreSection =
     moreOpen ||
-    !['dashboard', 'tasks', 'calendar'].includes(activeView);
+    !['dashboard', 'tasks', 'calendar', 'finance'].includes(activeView);
 
   return (
     <nav className="mobile-bottom-nav" aria-label="Điều hướng chính">
@@ -203,6 +206,17 @@ export function MobileBottomNav({
       >
         <CalendarDays size={20} />
         <span>Lịch</span>
+      </button>
+
+      <button
+        type="button"
+        className={`mobile-tab-item ${
+          !moreOpen && activeView === 'finance' ? 'active' : ''
+        }`}
+        onClick={() => onNavigate('finance')}
+      >
+        <Wallet size={20} />
+        <span>Tài chính</span>
       </button>
 
       <button
@@ -263,6 +277,12 @@ export function MobileMoreSheet({
     badgeClass: string;
     action?: () => void;
   }> = [
+    {
+      view: 'finance',
+      label: 'Tài chính',
+      icon: <Wallet size={20} />,
+      badgeClass: 'icon-finance',
+    },
     {
       view: 'journal',
       label: 'Nhật ký',

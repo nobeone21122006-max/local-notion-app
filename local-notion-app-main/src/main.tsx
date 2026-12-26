@@ -12,6 +12,7 @@ import './styles/profile.css';
 import './styles/mobile.css';
 import './styles/ai.css';
 import './styles/editor.css';
+import './styles/finance.css';
 
 class RootErrorBoundary extends React.Component<
   { children: React.ReactNode },
