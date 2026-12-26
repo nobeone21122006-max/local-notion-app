@@ -36,6 +36,7 @@ const FINANCE_LWW_TABLES = new Set([
   'financeCategories',
   'financeBudgets',
   'financeRecurring',
+  'financeDebts',
 ]);
 
 function getFinanceTxShardKey(monthKey: string): string {

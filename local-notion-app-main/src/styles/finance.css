@@ -1385,3 +1385,177 @@
     grid-template-columns: minmax(0, 1fr);
   }
 }
+
+
+/* ---------------- Debts Section (Công nợ Vay / Mượn) ---------------- */
+.fin-debt-summary-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+  margin-bottom: 12px;
+}
+
+.fin-debt-kpi {
+  padding: 12px 14px;
+  border-radius: 12px;
+  background: var(--fin-card-subtle);
+  border: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  cursor: pointer;
+  transition: border-color 0.14s ease;
+}
+
+.fin-debt-kpi:hover {
+  border-color: var(--border-strong);
+}
+
+.fin-debt-kpi-val {
+  font-size: 20px;
+  font-weight: 800;
+}
+
+.fin-debt-form {
+  padding: 12px;
+  margin-bottom: 12px;
+  border-radius: 12px;
+  background: var(--fin-card-subtle);
+  border: 1px solid var(--border-strong);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.fin-debt-type-toggle {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+}
+
+.fin-debt-form-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.fin-debt-form-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.fin-debt-filter-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 10px;
+}
+
+.fin-debt-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.fin-debt-row {
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: var(--fin-card-subtle);
+  border: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.fin-debt-row.is-settled {
+  opacity: 0.72;
+}
+
+.fin-debt-row-top {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.fin-debt-info {
+  flex: 1;
+  min-width: 200px;
+}
+
+.fin-debt-title-line {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  font-size: 13.5px;
+}
+
+.fin-debt-meta {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 3px;
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.fin-debt-actions {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.fin-overdue-badge {
+  font-size: 10.5px;
+  font-weight: 700;
+  padding: 2px 6px;
+  border-radius: 999px;
+  background: rgba(220, 38, 38, 0.14);
+  color: var(--fin-expense);
+}
+
+.fin-debt-progress {
+  height: 6px;
+}
+
+.fin-partial-form {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding-top: 6px;
+  border-top: 1px dashed var(--border);
+}
+
+.fin-partial-form input {
+  flex: 1;
+  min-width: 170px;
+  padding: 6px 9px;
+  border-radius: 8px;
+  border: 1px solid var(--border-strong);
+  background: var(--surface);
+  color: var(--text);
+  font-size: 12.5px;
+  font-family: inherit;
+  outline: none;
+}
+
+.fin-partial-err {
+  width: 100%;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--fin-expense);
+}
+
+@media (max-width: 768px) {
+  .fin-debt-summary-grid,
+  .fin-debt-form-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

@@ -11,6 +11,7 @@ import {
 } from 'lucide-react';
 import type {
   FinanceCategory,
+  FinanceDebt,
   FinanceTransaction,
   FinanceTxType,
   FinanceWallet,
@@ -22,17 +23,23 @@ import {
   sanitizeSignedVnd,
   stripDiacritics,
 } from '../../utils/financeUtils';
+import { FinanceDebtsSection } from './FinanceDebtsSection';
 
 interface FinanceLedgerTabProps {
   monthKey: string;
   monthTxs: FinanceTransaction[];
   categories: FinanceCategory[];
   walletsWithBalance: Array<FinanceWallet & { balance: number }>;
+  debts: FinanceDebt[];
   hideAmounts: boolean;
   onOpenNewModal: (type?: FinanceTxType) => void;
   onEditTx: (tx: FinanceTransaction) => void;
   onDeleteTx: (tx: FinanceTransaction) => Promise<void>;
   onSaveWallets: (nextWallets: FinanceWallet[]) => Promise<void>;
+  onSaveDebt: (debt: FinanceDebt) => Promise<void>;
+  onPartialPayDebt: (debt: FinanceDebt, deltaAmount: number) => Promise<void>;
+  onSettleDebt: (debt: FinanceDebt) => Promise<void>;
+  onDeleteDebt: (debt: FinanceDebt) => Promise<void>;
 }
 
 export function FinanceLedgerTab({
@@ -40,11 +47,16 @@ export function FinanceLedgerTab({
   monthTxs,
   categories,
   walletsWithBalance,
+  debts,
   hideAmounts,
   onOpenNewModal,
   onEditTx,
   onDeleteTx,
   onSaveWallets,
+  onSaveDebt,
+  onPartialPayDebt,
+  onSettleDebt,
+  onDeleteDebt,
 }: FinanceLedgerTabProps) {
   const [typeFilter, setTypeFilter] = useState<'all' | FinanceTxType>('all');
   const [catFilter, setCatFilter] = useState<string>('all');
@@ -261,7 +273,18 @@ export function FinanceLedgerTab({
         </div>
       </section>
 
-      {/* 2. Bộ lọc sổ giao dịch & Xuất CSV */}
+      {/* 2. Mục Công nợ (Vay / Mượn) gọn trong Sổ & Ví */}
+      <FinanceDebtsSection
+        debts={debts}
+        wallets={walletsWithBalance}
+        hideAmounts={hideAmounts}
+        onSaveDebt={onSaveDebt}
+        onPartialPayDebt={onPartialPayDebt}
+        onSettleDebt={onSettleDebt}
+        onDeleteDebt={onDeleteDebt}
+      />
+
+      {/* 3. Bộ lọc sổ giao dịch & Xuất CSV */}
       <section className="fin-card">
         <div className="fin-section-head">
           <h3>Sổ giao dịch ({filteredTxs.length})</h3>

@@ -19,6 +19,7 @@ import {
   getTodayKey,
   type FinanceBudget,
   type FinanceCategory,
+  type FinanceDebt,
   type FinanceRecurring,
   type FinanceTransaction,
   type FinanceTxType,
@@ -37,6 +38,7 @@ import {
   generateFinanceId,
   getCurrentMonthKey,
   isRecurringPaidInMonth,
+  normalizeDebtAmounts,
   sanitizeVnd,
   shiftMonthKey,
   type ParsedQuickTx,
@@ -90,6 +92,7 @@ export function FinanceView() {
   const categories = useLiveQuery(() => db.financeCategories.toArray()) ?? [];
   const budgets = useLiveQuery(() => db.financeBudgets.toArray()) ?? [];
   const recurrings = useLiveQuery(() => db.financeRecurring.toArray()) ?? [];
+  const debts = useLiveQuery(() => db.financeDebts.toArray()) ?? [];
 
   const configBudget = useMemo(
     () => budgets.find((b) => b.id === FINANCE_CONFIG_BUDGET_ID),
@@ -134,8 +137,8 @@ export function FinanceView() {
   );
 
   const walletsWithBalance = useMemo(
-    () => computeWalletBalances(wallets, allTxs),
-    [wallets, allTxs]
+    () => computeWalletBalances(wallets, allTxs, debts),
+    [wallets, allTxs, debts]
   );
 
   const upcomingRecurrings = useMemo(
@@ -473,6 +476,101 @@ export function FinanceView() {
     }
   }, []);
 
+  const handleSaveDebt = useCallback(async (debt: FinanceDebt) => {
+    setErrorMsg(null);
+    const { amount, paidAmount } = normalizeDebtAmounts(
+      debt.amount,
+      debt.paidAmount
+    );
+    const normalized: FinanceDebt = {
+      ...debt,
+      amount,
+      paidAmount,
+      status: paidAmount >= amount && amount > 0 ? 'settled' : 'open',
+      updatedAt: Date.now(),
+      deletedAt: null,
+    };
+    try {
+      await db.financeDebts.put(normalized);
+    } catch (err) {
+      console.error('[FinanceView] Lỗi lưu công nợ:', err);
+      setErrorMsg(
+        err instanceof Error ? `Không thể lưu công nợ: ${err.message}` : 'Không thể lưu công nợ.'
+      );
+      throw err;
+    }
+  }, []);
+
+  const handlePartialPayDebt = useCallback(
+    async (debt: FinanceDebt, deltaAmount: number) => {
+      setErrorMsg(null);
+      const safeDelta = sanitizeVnd(deltaAmount);
+      if (safeDelta <= 0) return;
+
+      const { amount, paidAmount } = normalizeDebtAmounts(
+        debt.amount,
+        debt.paidAmount
+      );
+      const nextPaid = Math.min(amount, paidAmount + safeDelta);
+      const nextStatus: 'open' | 'settled' =
+        nextPaid >= amount ? 'settled' : 'open';
+
+      try {
+        await db.financeDebts.update(debt.id, {
+          paidAmount: nextPaid,
+          status: nextStatus,
+          updatedAt: Date.now(),
+        });
+      } catch (err) {
+        console.error('[FinanceView] Lỗi cập nhật trả/thu 1 phần:', err);
+        setErrorMsg(
+          err instanceof Error
+            ? `Không thể cập nhật công nợ: ${err.message}`
+            : 'Không thể cập nhật công nợ.'
+        );
+        throw err;
+      }
+    },
+    []
+  );
+
+  const handleSettleDebt = useCallback(async (debt: FinanceDebt) => {
+    setErrorMsg(null);
+    const { amount } = normalizeDebtAmounts(debt.amount, debt.paidAmount);
+    try {
+      await db.financeDebts.update(debt.id, {
+        paidAmount: amount,
+        status: 'settled',
+        updatedAt: Date.now(),
+      });
+    } catch (err) {
+      console.error('[FinanceView] Lỗi tất toán công nợ:', err);
+      setErrorMsg(
+        err instanceof Error
+          ? `Không thể tất toán công nợ: ${err.message}`
+          : 'Không thể tất toán công nợ.'
+      );
+    }
+  }, []);
+
+  const handleDeleteDebt = useCallback(async (debt: FinanceDebt) => {
+    setErrorMsg(null);
+    try {
+      const now = Date.now();
+      await db.financeDebts.update(debt.id, {
+        deletedAt: now,
+        updatedAt: now,
+      });
+    } catch (err) {
+      console.error('[FinanceView] Lỗi xóa mềm công nợ:', err);
+      setErrorMsg(
+        err instanceof Error
+          ? `Không thể xóa khoản công nợ: ${err.message}`
+          : 'Không thể xóa khoản công nợ.'
+      );
+    }
+  }, []);
+
   const openNewTxModal = useCallback((type: FinanceTxType = 'expense') => {
     setEditingTx(null);
     setModalDefaultType(type);
@@ -669,11 +767,16 @@ export function FinanceView() {
               monthTxs={monthTxs}
               categories={categories}
               walletsWithBalance={walletsWithBalance}
+              debts={debts}
               hideAmounts={hideAmounts}
               onOpenNewModal={openNewTxModal}
               onEditTx={openEditTxModal}
               onDeleteTx={handleSoftDeleteTx}
               onSaveWallets={handleSaveWallets}
+              onSaveDebt={handleSaveDebt}
+              onPartialPayDebt={handlePartialPayDebt}
+              onSettleDebt={handleSettleDebt}
+              onDeleteDebt={handleDeleteDebt}
             />
           )}
 

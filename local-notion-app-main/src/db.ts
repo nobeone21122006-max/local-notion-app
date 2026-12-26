@@ -372,6 +372,23 @@ export interface FinanceRecurring {
   deletedAt?: number | null;
 }
 
+export type FinanceDebtType = 'payable' | 'receivable';
+export type FinanceDebtStatus = 'open' | 'settled';
+
+export interface FinanceDebt {
+  id: string;
+  type: FinanceDebtType; // 'payable' = Mình đang nợ, 'receivable' = Người khác đang nợ
+  person: string;
+  amount: number; // integer VND >= 0
+  paidAmount: number; // integer VND, luôn đảm bảo 0 <= paidAmount <= amount
+  walletId?: string; // tuỳ chọn: nếu có thì tự cập nhật số dư ví
+  dueDate?: string; // YYYY-MM-DD
+  status: FinanceDebtStatus;
+  note?: string;
+  updatedAt: number;
+  deletedAt?: number | null;
+}
+
 export const DEFAULT_RULE_CATEGORIES = [
   { id: 'life', label: 'Quy tắc sống', icon: '🧭', color: '#2563eb' },
   { id: 'study', label: 'Quy tắc học & Deep Work', icon: '📚', color: '#7c3aed' },
@@ -477,6 +494,7 @@ const db = new Dexie('LocalNotionDB') as Dexie & {
   financeCategories: EntityTable<FinanceCategory, 'id'>;
   financeBudgets: EntityTable<FinanceBudget, 'id'>;
   financeRecurring: EntityTable<FinanceRecurring, 'id'>;
+  financeDebts: EntityTable<FinanceDebt, 'id'>;
 };
 
 db.version(1).stores({
@@ -757,6 +775,32 @@ db.version(14).stores({
   financeRecurring: 'id, nextDueDate, active, updatedAt, deletedAt',
 });
 
+// Version 15: Thêm bảng Công nợ (Vay / Mượn) financeDebts
+db.version(15).stores({
+  pages: '++id, title, parentId, isPinned, *tags, entityType, areaId, updatedAt',
+  events: '++id, date, title, *tags',
+  journals: '++id, &date, mood, updatedAt',
+  habits: '++id, name, category, type, areaId, goalId',
+  goals: '++id, title, category, areaId, updatedAt',
+  quickNotes: '++id, createdAt',
+  courses: '++id, semester, name, status',
+  achievements: '++id, type, title, createdAt',
+  vaultConfig: 'id',
+  vaultItems: '++id, updatedAt',
+  countdowns: '++id, targetDate, updatedAt',
+  focusSessions: '++id, startedAt, mode, completed, taskId, areaId, goalId',
+  lifeAreas: '++id, name, createdAt',
+  tasks: '++id, date, status, priority, eisenhower, areaId, goalId, githubIssueId, updatedAt',
+  people: '++id, name, relation, birthday, lastContactAt, updatedAt',
+  whiteboards: '++id, title, areaId, updatedAt',
+  userProfile: 'id',
+  financeTransactions: 'id, date, monthKey, type, bucket, categoryId, walletId, updatedAt, deletedAt',
+  financeCategories: 'id, type, defaultBucket, sortOrder, updatedAt, deletedAt',
+  financeBudgets: 'id, monthKey, updatedAt, deletedAt',
+  financeRecurring: 'id, nextDueDate, active, updatedAt, deletedAt',
+  financeDebts: 'id, type, status, dueDate, walletId, updatedAt, deletedAt',
+});
+
 const DEFAULT_LIFE_AREAS: Array<Omit<LifeArea, 'id' | 'createdAt'>> = [
   { name: 'Đại học & GPA', color: '#3b82f6', icon: '🎓' },
   { name: 'Code & Kỹ năng', color: '#8b5cf6', icon: '💻' },
@@ -888,6 +932,7 @@ async function buildFullBackupPayload() {
     financeCategories,
     financeBudgets,
     financeRecurring,
+    financeDebts,
   ] = await Promise.all([
     db.pages.toArray(),
     db.events.toArray(),
@@ -910,6 +955,7 @@ async function buildFullBackupPayload() {
     db.financeCategories.toArray(),
     db.financeBudgets.toArray(),
     db.financeRecurring.toArray(),
+    db.financeDebts.toArray(),
   ]);
   return {
     pages,
@@ -933,6 +979,7 @@ async function buildFullBackupPayload() {
     financeCategories,
     financeBudgets,
     financeRecurring,
+    financeDebts,
   };
 }
 
@@ -1031,6 +1078,9 @@ export async function importDatabase(file: File) {
   const financeRecurring: FinanceRecurring[] = Array.isArray(parsed?.financeRecurring)
     ? parsed.financeRecurring
     : [];
+  const financeDebts: FinanceDebt[] = Array.isArray(parsed?.financeDebts)
+    ? parsed.financeDebts
+    : [];
 
   await db.transaction(
     'rw',
@@ -1056,6 +1106,7 @@ export async function importDatabase(file: File) {
       db.financeCategories,
       db.financeBudgets,
       db.financeRecurring,
+      db.financeDebts,
     ],
     async () => {
       for (const page of pages) {
@@ -1317,6 +1368,27 @@ export async function importDatabase(file: File) {
             tags: Array.isArray(tx.tags) ? tx.tags : [],
             updatedAt: tx.updatedAt || Date.now(),
             deletedAt: tx.deletedAt ?? null,
+          });
+        }
+      }
+      for (const debt of financeDebts) {
+        if (debt && typeof debt.id === 'string' && debt.person) {
+          const safeAmount = Math.max(0, Math.round(Number(debt.amount) || 0));
+          const safePaid = Math.min(
+            safeAmount,
+            Math.max(0, Math.round(Number(debt.paidAmount) || 0))
+          );
+          await db.financeDebts.put({
+            ...debt,
+            type: debt.type === 'receivable' ? 'receivable' : 'payable',
+            amount: safeAmount,
+            paidAmount: safePaid,
+            status:
+              debt.status === 'settled' || (safeAmount > 0 && safePaid >= safeAmount)
+                ? 'settled'
+                : 'open',
+            updatedAt: debt.updatedAt || Date.now(),
+            deletedAt: debt.deletedAt ?? null,
           });
         }
       }

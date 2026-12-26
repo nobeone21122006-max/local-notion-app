@@ -4,6 +4,7 @@ import {
   type FinanceBucket,
   type FinanceBudget,
   type FinanceCategory,
+  type FinanceDebt,
   type FinanceRecurring,
   type FinanceTransaction,
   type FinanceTxType,
@@ -752,9 +753,47 @@ export function computeFinanceMonthMetrics(params: {
   };
 }
 
+/**
+ * Chuẩn hóa số tiền và phần đã trả/thu của Công nợ, luôn đảm bảo 0 <= paidAmount <= amount.
+ */
+export function normalizeDebtAmounts(
+  rawAmount: unknown,
+  rawPaidAmount: unknown
+): { amount: number; paidAmount: number; remaining: number } {
+  const amount = sanitizeVnd(rawAmount);
+  const paidAmount = Math.min(amount, sanitizeVnd(rawPaidAmount));
+  const remaining = Math.max(0, amount - paidAmount);
+  return { amount, paidAmount, remaining };
+}
+
+export function computeDebtTotals(debts: FinanceDebt[]): {
+  payableTotal: number;
+  receivableTotal: number;
+  openCount: number;
+} {
+  let payableTotal = 0;
+  let receivableTotal = 0;
+  let openCount = 0;
+
+  for (const debt of debts) {
+    if (debt.deletedAt || debt.status !== 'open') continue;
+    const { remaining } = normalizeDebtAmounts(debt.amount, debt.paidAmount);
+    if (remaining <= 0) continue;
+    openCount += 1;
+    if (debt.type === 'payable') {
+      payableTotal += remaining;
+    } else {
+      receivableTotal += remaining;
+    }
+  }
+
+  return { payableTotal, receivableTotal, openCount };
+}
+
 export function computeWalletBalances(
   wallets: FinanceWallet[],
-  allTxs: FinanceTransaction[]
+  allTxs: FinanceTransaction[],
+  debts: FinanceDebt[] = []
 ): Array<FinanceWallet & { balance: number }> {
   const balances = new Map<string, number>();
   for (const w of wallets) {
@@ -774,6 +813,18 @@ export function computeWalletBalances(
         balances.set(tx.toWalletId, (balances.get(tx.toWalletId) ?? 0) + amt);
       }
     }
+  }
+
+  // Công nợ có liên kết ví: chỉ cập nhật số dư ví thực tế (KHÔNG cộng/trừ vào Tổng Thu/Chi hay Pace Bar)
+  // - payable (đi vay): tiền vào ví +amount, trả dần -paidAmount => hiệu ròng +(amount - paidAmount)
+  // - receivable (cho vay): tiền ra ví -amount, thu dần +paidAmount => hiệu ròng -(amount - paidAmount)
+  for (const debt of debts) {
+    if (debt.deletedAt || !debt.walletId) continue;
+    if (!balances.has(debt.walletId)) continue;
+    const { remaining } = normalizeDebtAmounts(debt.amount, debt.paidAmount);
+    if (remaining <= 0) continue;
+    const delta = debt.type === 'payable' ? remaining : -remaining;
+    balances.set(debt.walletId, (balances.get(debt.walletId) ?? 0) + delta);
   }
 
   return wallets.map((w) => ({
