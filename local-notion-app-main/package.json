@@ -15,6 +15,7 @@
     "@tiptap/extension-code-block-lowlight": "^3.35.3",
     "@tiptap/extension-details": "^3.35.3",
     "@tiptap/extension-highlight": "^3.35.3",
+    "@tiptap/extension-image": "^3.35.3",
     "@tiptap/extension-list": "^3.35.3",
     "@tiptap/extension-mathematics": "^3.35.3",
     "@tiptap/extension-subscript": "^3.35.3",
@@ -32,6 +33,7 @@
     "katex": "^0.16.47",
     "lowlight": "^3.3.0",
     "lucide-react": "^0.441.0",
+    "mermaid": "^11.17.2",
     "react": "^18.3.1",
     "react-dom": "^18.3.1"
   },

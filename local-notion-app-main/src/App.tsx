@@ -19,7 +19,11 @@ import { WikiLinksBar } from './components/WikiLinksBar';
 import { AiSettingsWidget } from './components/AiSettingsWidget';
 import { PageAiAssistant } from './components/PageAiAssistant';
 import { AiChatDrawer } from './components/AiChatDrawer';
-import { findBacklinksForTitle, type LinkTarget } from './utils/backlinks';
+import {
+  buildAllLinkTargets,
+  findBacklinksForTitle,
+  type LinkTarget,
+} from './utils/backlinks';
 import { useState, useEffect, useRef, useMemo, useCallback } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import {
@@ -54,6 +58,7 @@ import {
   Settings,
   Info,
   ExternalLink,
+  Lock,
 } from 'lucide-react';
 import {
   db,
@@ -68,7 +73,12 @@ import {
   EMPTY_TIPTAP_DOC,
   extractLegacyGoogleDoc,
 } from './utils/tiptapContent';
-import { Editor, type SaveDocPayload } from './components/Editor';
+import {
+  Editor,
+  type SaveDocPayload,
+  type SaveEncryptedDocPayload,
+  type ToggleLockPayload,
+} from './components/Editor';
 import { Guide } from './components/Guide';
 import { CalendarView } from './components/CalendarView';
 import { DashboardView } from './components/DashboardView';
@@ -93,6 +103,8 @@ export default function App() {
   const quickNotes = useLiveQuery(() => db.quickNotes.toArray()) ?? [];
   const lifeAreas = useLiveQuery(() => db.lifeAreas.toArray()) ?? [];
   const people = useLiveQuery(() => db.people.toArray()) ?? [];
+  const goals = useLiveQuery(() => db.goals.toArray()) ?? [];
+  const whiteboards = useLiveQuery(() => db.whiteboards.toArray()) ?? [];
   const isMobile = useIsMobile();
   const { setDockOpen } = useFocus();
 
@@ -387,6 +399,50 @@ export default function App() {
     []
   );
 
+  const saveEncryptedDocForPage = useCallback(
+    async (pageId: number, payload: SaveEncryptedDocPayload) => {
+      await db.pages.update(pageId, {
+        isLocked: true,
+        docJson: undefined,
+        content: [],
+        encryptedIv: payload.encryptedIv,
+        encryptedBody: payload.encryptedBody,
+        contentVersion: payload.contentVersion,
+        wordCount: payload.wordCount,
+        updatedAt: Date.now(),
+      });
+    },
+    []
+  );
+
+  const toggleLockForPage = useCallback(
+    async (pageId: number, payload: ToggleLockPayload) => {
+      if (payload.isLocked) {
+        await db.pages.update(pageId, {
+          isLocked: true,
+          docJson: undefined,
+          content: [],
+          encryptedIv: payload.encryptedIv,
+          encryptedBody: payload.encryptedBody,
+          contentVersion: 'tiptap-v1',
+          wordCount: payload.wordCount,
+          updatedAt: Date.now(),
+        });
+      } else {
+        await db.pages.update(pageId, {
+          isLocked: false,
+          docJson: payload.docJson,
+          encryptedIv: undefined,
+          encryptedBody: undefined,
+          contentVersion: 'tiptap-v1',
+          wordCount: payload.wordCount,
+          updatedAt: Date.now(),
+        });
+      }
+    },
+    []
+  );
+
   const detachLegacyGoogleDoc = useCallback(async (pageId: number) => {
     const existing = await db.pages.get(pageId);
     if (!existing) return;
@@ -484,6 +540,9 @@ export default function App() {
               <span className="page-title-text">
                 {page.title || 'Không tiêu đề'}
               </span>
+              {page.isLocked && (
+                <Lock size={11} className="page-locked-mini-icon" />
+              )}
             </div>
             <div className="page-actions">
               <button
@@ -524,8 +583,19 @@ export default function App() {
     return extractLegacyGoogleDoc(activePage)?.url ?? null;
   }, [activePage]);
 
+  const allLinkTargets = useMemo(
+    () =>
+      buildAllLinkTargets({
+        pages: pages ?? [],
+        people,
+        goals,
+        whiteboards,
+      }),
+    [pages, people, goals, whiteboards]
+  );
+
   const activePagePlainText = useMemo(() => {
-    if (!activePage) return '';
+    if (!activePage || activePage.isLocked) return '';
     return extractTextFromPage(activePage);
   }, [activePage]);
 
@@ -1096,7 +1166,7 @@ export default function App() {
                     placeholder="Ghi chú ngắn / gõ [[Tên]] để tạo liên kết chéo với tài liệu, mục tiêu, CRM hoặc bảng trắng..."
                   />
                   <WikiLinksBar
-                    text={summaryDraft}
+                    text={`${summaryDraft} ${activePagePlainText}`}
                     onJumpTarget={handleJumpTarget}
                     onCreatePageFromLink={(title) => void handleCreatePageFromLink(title)}
                     compact
@@ -1139,7 +1209,11 @@ export default function App() {
               <Editor
                 key={`${activePage.id}-${activeView}`}
                 page={activePage}
+                pageTitle={titleDraft || activePage.title}
+                linkTargets={allLinkTargets}
                 onSaveDoc={saveTiptapDocForPage}
+                onSaveEncryptedDoc={saveEncryptedDocForPage}
+                onToggleLock={toggleLockForPage}
                 onDetachLegacyGoogleDoc={detachLegacyGoogleDoc}
                 onStatsChange={setPageStats}
                 theme={theme}

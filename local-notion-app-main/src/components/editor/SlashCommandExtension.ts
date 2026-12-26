@@ -5,9 +5,12 @@ import { PluginKey } from '@tiptap/pm/state';
 import {
   ChevronRight,
   Code2,
+  CreditCard,
+  GitBranch,
   Heading1,
   Heading2,
   Heading3,
+  Image as ImageIcon,
   Lightbulb,
   List,
   ListChecks,
@@ -37,10 +40,12 @@ function stripVietnameseDiacritics(input: string): string {
 
 export interface SlashCommandOptions {
   onOpenMathModal: (mode: 'block' | 'inline') => void;
+  onOpenImageModal: () => void;
 }
 
 function buildSlashItems(
-  onOpenMathModal: (mode: 'block' | 'inline') => void
+  onOpenMathModal: (mode: 'block' | 'inline') => void,
+  onOpenImageModal: () => void
 ): SlashCommandItem[] {
   return [
     {
@@ -96,6 +101,17 @@ function buildSlashItems(
       },
     },
     {
+      id: 'flashcard',
+      title: 'Thẻ Flashcard (Ôn tập)',
+      description: 'Thẻ lật Mặt trước / Mặt sau hỗ trợ công thức $LaTeX$',
+      keywords: ['flashcard', 'the', 'on tap', 'card', 'quiz', 'hocthuoc'],
+      icon: CreditCard,
+      badge: 'Ôn tập',
+      command: ({ editor, range }) => {
+        editor.chain().focus().deleteRange(range).insertFlashcard().run();
+      },
+    },
+    {
       id: 'table',
       title: 'Bảng dữ liệu',
       description: 'Chèn bảng 3×3 có hàng tiêu đề và kéo độ rộng cột',
@@ -108,6 +124,28 @@ function buildSlashItems(
           .deleteRange(range)
           .insertTable({ rows: 3, cols: 3, withHeaderRow: true })
           .run();
+      },
+    },
+    {
+      id: 'mermaid',
+      title: 'Sơ đồ Mermaid',
+      description: 'Vẽ Flowchart, Sequence, Mindmap, State bằng mã văn bản',
+      keywords: ['mermaid', 'so do', 'diagram', 'flowchart', 'mindmap', 'bieu do'],
+      icon: GitBranch,
+      badge: 'SVG',
+      command: ({ editor, range }) => {
+        editor.chain().focus().deleteRange(range).insertMermaid().run();
+      },
+    },
+    {
+      id: 'image',
+      title: 'Hình ảnh (Drive / URL)',
+      description: 'Tải lên Google Drive 15 GB hoặc dán link HTTPS (không base64)',
+      keywords: ['image', 'anh', 'hinh', 'photo', 'picture', 'drive'],
+      icon: ImageIcon,
+      command: ({ editor, range }) => {
+        editor.chain().focus().deleteRange(range).run();
+        onOpenImageModal();
       },
     },
     {
@@ -249,11 +287,15 @@ export const SlashCommandExtension = Extension.create<SlashCommandOptions>({
   addOptions() {
     return {
       onOpenMathModal: () => {},
+      onOpenImageModal: () => {},
     };
   },
 
   addProseMirrorPlugins() {
-    const items = buildSlashItems(this.options.onOpenMathModal);
+    const items = buildSlashItems(
+      this.options.onOpenMathModal,
+      this.options.onOpenImageModal
+    );
 
     const suggestionConfig: Omit<SuggestionOptions<SlashCommandItem>, 'editor'> = {
       pluginKey: SLASH_PLUGIN_KEY,

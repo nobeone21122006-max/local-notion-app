@@ -107,6 +107,17 @@ export async function resetPrivacyPinAndClearLocked(): Promise<void> {
       }
     });
 
+  await db.pages
+    .toCollection()
+    .modify((page) => {
+      if (page.isLocked) {
+        page.isLocked = false;
+        page.encryptedIv = undefined;
+        page.encryptedBody = undefined;
+        page.docJson = undefined;
+      }
+    });
+
   notifyListeners();
 }
 

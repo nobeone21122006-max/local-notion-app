@@ -1,4 +1,4 @@
-import type { Page } from '../db';
+import type { Page, TiptapDocJson } from '../db';
 
 // ============================================================================
 // Pure TypeScript OOXML (.docx) Builder — Zero External Dependencies
@@ -563,7 +563,324 @@ ${linkRels}
 </Relationships>`;
 }
 
-export function buildDocxBytes(page: Page, overrideTitle?: string): Uint8Array {
+// ============================================================================
+// Tiptap 3 JSON -> OOXML Conversion
+// ============================================================================
+
+function renderTiptapInline(nodes: any[] | undefined, ctx: BuildContext): string {
+  if (!Array.isArray(nodes) || nodes.length === 0) return '';
+  return nodes
+    .map((node: any) => {
+      if (!node || typeof node !== 'object') return '';
+      if (node.type === 'hardBreak') return '<w:r><w:br/></w:r>';
+      if (node.type === 'inlineMath') {
+        return renderTextRun(String(node.attrs?.latex || ''), { code: true });
+      }
+      if (node.type !== 'text') {
+        return renderTiptapInline(node.content, ctx);
+      }
+
+      const styles: Record<string, any> = {};
+      let linkHref = '';
+      const marks: any[] = Array.isArray(node.marks) ? node.marks : [];
+      for (const m of marks) {
+        if (m.type === 'bold') styles.bold = true;
+        else if (m.type === 'italic') styles.italic = true;
+        else if (m.type === 'underline') styles.underline = true;
+        else if (m.type === 'strike') styles.strike = true;
+        else if (m.type === 'code') styles.code = true;
+        else if (m.type === 'link' && typeof m.attrs?.href === 'string') {
+          linkHref = m.attrs.href.trim();
+        }
+      }
+
+      if (linkHref && /^https?:\/\//i.test(linkHref)) {
+        const rId = registerLink(ctx, linkHref);
+        const run = renderTextRun(node.text ?? '', {
+          ...styles,
+          underline: true,
+          textColor: 'blue',
+        });
+        return `<w:hyperlink r:id="${rId}">${run}</w:hyperlink>`;
+      }
+      return renderTextRun(node.text ?? '', styles);
+    })
+    .join('');
+}
+
+function renderTiptapTable(node: any, ctx: BuildContext): string {
+  const rows: any[] = Array.isArray(node?.content) ? node.content : [];
+  if (rows.length === 0) return '';
+
+  const colCount = Math.max(
+    1,
+    ...rows.map((r) => (Array.isArray(r?.content) ? r.content.length : 0))
+  );
+  const colWidth = Math.floor(9360 / colCount);
+  const gridCols = Array.from({ length: colCount })
+    .map(() => `<w:gridCol w:w="${colWidth}"/>`)
+    .join('');
+
+  const rowsXml = rows
+    .map((row, rowIndex) => {
+      const cells: any[] = Array.isArray(row?.content) ? row.content : [];
+      const cellsXml = Array.from({ length: colCount })
+        .map((_, colIdx) => {
+          const cell = cells[colIdx];
+          const isHeader = cell?.type === 'tableHeader' || rowIndex === 0;
+          const cellShading = isHeader
+            ? '<w:shd w:val="clear" w:color="auto" w:fill="F3F0E6"/>'
+            : '';
+          const innerXml = Array.isArray(cell?.content)
+            ? renderTiptapBlocks(cell.content, ctx, 0)
+            : buildParagraph('');
+          return `<w:tc><w:tcPr><w:tcW w:w="${colWidth}" w:type="dxa"/>${cellShading}<w:tcMar><w:top w:w="80" w:type="dxa"/><w:left w:w="120" w:type="dxa"/><w:bottom w:w="80" w:type="dxa"/><w:right w:w="120" w:type="dxa"/></w:tcMar></w:tcPr>${innerXml || buildParagraph('')}</w:tc>`;
+        })
+        .join('');
+      return `<w:tr>${cellsXml}</w:tr>`;
+    })
+    .join('');
+
+  return `<w:tbl><w:tblPr><w:tblW w:w="9360" w:type="dxa"/><w:tblBorders><w:top w:val="single" w:sz="4" w:space="0" w:color="D1D5DB"/><w:left w:val="single" w:sz="4" w:space="0" w:color="D1D5DB"/><w:bottom w:val="single" w:sz="4" w:space="0" w:color="D1D5DB"/><w:right w:val="single" w:sz="4" w:space="0" w:color="D1D5DB"/><w:insideH w:val="single" w:sz="4" w:space="0" w:color="E5E7EB"/><w:insideV w:val="single" w:sz="4" w:space="0" w:color="E5E7EB"/></w:tblBorders></w:tblPr><w:tblGrid>${gridCols}</w:tblGrid>${rowsXml}</w:tbl>`;
+}
+
+function renderTiptapBlocks(nodes: any[] | undefined, ctx: BuildContext, depth = 0): string {
+  if (!Array.isArray(nodes) || nodes.length === 0) return '';
+  const parts: string[] = [];
+  const indent = depth * 360;
+
+  for (const node of nodes) {
+    if (!node || typeof node !== 'object') continue;
+    switch (node.type) {
+      case 'heading': {
+        const level = Math.min(Math.max(Number(node.attrs?.level) || 1, 1), 3);
+        parts.push(
+          buildParagraph(renderTiptapInline(node.content, ctx), {
+            style: `Heading${level}`,
+          })
+        );
+        break;
+      }
+      case 'paragraph': {
+        parts.push(
+          buildParagraph(renderTiptapInline(node.content, ctx), {
+            indentLeft: indent,
+            spaceBefore: 40,
+            spaceAfter: 100,
+          })
+        );
+        break;
+      }
+      case 'bulletList': {
+        for (const li of node.content || []) {
+          const children: any[] = Array.isArray(li?.content) ? li.content : [];
+          children.forEach((child, idx) => {
+            if (child.type === 'paragraph' && idx === 0) {
+              parts.push(
+                buildParagraph(renderTiptapInline(child.content, ctx), {
+                  numId: 1,
+                  ilvl: depth,
+                  spaceBefore: 40,
+                  spaceAfter: 60,
+                })
+              );
+            } else {
+              parts.push(renderTiptapBlocks([child], ctx, depth + 1));
+            }
+          });
+        }
+        break;
+      }
+      case 'orderedList': {
+        for (const li of node.content || []) {
+          const children: any[] = Array.isArray(li?.content) ? li.content : [];
+          children.forEach((child, idx) => {
+            if (child.type === 'paragraph' && idx === 0) {
+              parts.push(
+                buildParagraph(renderTiptapInline(child.content, ctx), {
+                  numId: 2,
+                  ilvl: depth,
+                  spaceBefore: 40,
+                  spaceAfter: 60,
+                })
+              );
+            } else {
+              parts.push(renderTiptapBlocks([child], ctx, depth + 1));
+            }
+          });
+        }
+        break;
+      }
+      case 'taskList': {
+        for (const ti of node.content || []) {
+          const checked = Boolean(ti?.attrs?.checked);
+          const prefix = renderTextRun(checked ? '☑ ' : '☐ ', { bold: true });
+          const firstP = (ti?.content || []).find((c: any) => c.type === 'paragraph');
+          parts.push(
+            buildParagraph(prefix + renderTiptapInline(firstP?.content, ctx), {
+              indentLeft: indent + 240,
+              spaceBefore: 40,
+              spaceAfter: 60,
+            })
+          );
+        }
+        break;
+      }
+      case 'blockquote': {
+        const innerRuns = (node.content || [])
+          .map((c: any) => renderTiptapInline(c.content, ctx))
+          .join('<w:r><w:br/></w:r>');
+        parts.push(
+          buildParagraph(innerRuns, {
+            indentLeft: indent + 200,
+            leftBorderColor: '2563EB',
+            shadingFill: 'F8FAFC',
+            spaceBefore: 100,
+            spaceAfter: 100,
+          })
+        );
+        break;
+      }
+      case 'callout': {
+        const icon = String(node.attrs?.icon || '💡');
+        const prefix = renderTextRun(`${icon} `, { bold: true });
+        const innerRuns = (node.content || [])
+          .map((c: any) => renderTiptapInline(c.content, ctx))
+          .join('<w:r><w:br/></w:r>');
+        parts.push(
+          buildParagraph(prefix + innerRuns, {
+            indentLeft: indent + 200,
+            shadingFill: 'FAF6EC',
+            leftBorderColor: '0D9488',
+            spaceBefore: 120,
+            spaceAfter: 120,
+          })
+        );
+        break;
+      }
+      case 'details': {
+        const summary = (node.content || []).find((c: any) => c.type === 'detailsSummary');
+        const content = (node.content || []).find((c: any) => c.type === 'detailsContent');
+        parts.push(
+          buildParagraph(
+            renderTextRun('▸ ', { bold: true }) + renderTiptapInline(summary?.content, ctx),
+            {
+              indentLeft: indent + 120,
+              shadingFill: 'F3F4F6',
+              spaceBefore: 100,
+              spaceAfter: 60,
+            }
+          )
+        );
+        if (content?.content) {
+          parts.push(renderTiptapBlocks(content.content, ctx, depth + 1));
+        }
+        break;
+      }
+      case 'codeBlock': {
+        const codeText = (node.content || []).map((c: any) => c.text || '').join('');
+        parts.push(
+          buildParagraph(renderTextRun(codeText, { code: true }), {
+            indentLeft: indent + 160,
+            shadingFill: 'F3F4F6',
+            spaceBefore: 100,
+            spaceAfter: 100,
+          })
+        );
+        break;
+      }
+      case 'blockMath': {
+        const latex = String(node.attrs?.latex || '');
+        parts.push(
+          buildParagraph(renderTextRun(latex, { code: true }), {
+            indentLeft: indent + 200,
+            shadingFill: 'F3F4F6',
+            leftBorderColor: '6366F1',
+            spaceBefore: 100,
+            spaceAfter: 100,
+          })
+        );
+        break;
+      }
+      case 'table': {
+        parts.push(renderTiptapTable(node, ctx));
+        parts.push(buildParagraph('', { spaceBefore: 0, spaceAfter: 80 }));
+        break;
+      }
+      case 'flashcard': {
+        const label = String(node.attrs?.label || 'Ôn tập');
+        const front = String(node.attrs?.front || '');
+        const back = String(node.attrs?.back || '');
+        parts.push(
+          buildParagraph(
+            renderTextRun(`🃏 Flashcard (${label}) — Q: `, { bold: true }) +
+              renderTextRun(front) +
+              '<w:r><w:br/></w:r>' +
+              renderTextRun('A: ', { bold: true }) +
+              renderTextRun(back),
+            {
+              indentLeft: indent + 200,
+              shadingFill: 'EFF6FF',
+              leftBorderColor: '2563EB',
+              spaceBefore: 100,
+              spaceAfter: 100,
+            }
+          )
+        );
+        break;
+      }
+      case 'mermaidDiagram': {
+        const code = String(node.attrs?.code || '');
+        parts.push(
+          buildParagraph(
+            renderTextRun('[Sơ đồ Mermaid]\n', { bold: true, textColor: 'gray' }) +
+              renderTextRun(code, { code: true }),
+            {
+              indentLeft: indent + 160,
+              shadingFill: 'F3F4F6',
+              spaceBefore: 100,
+              spaceAfter: 100,
+            }
+          )
+        );
+        break;
+      }
+      case 'image': {
+        const alt = String(node.attrs?.alt || node.attrs?.src || 'Hình ảnh');
+        parts.push(
+          buildParagraph(
+            renderTextRun(`[Hình ảnh: ${alt}]`, { italic: true, textColor: 'gray' }),
+            { indentLeft: indent, spaceBefore: 60, spaceAfter: 80 }
+          )
+        );
+        break;
+      }
+      case 'horizontalRule': {
+        parts.push(
+          buildParagraph(renderTextRun('────────────────────', { textColor: 'gray' }), {
+            spaceBefore: 80,
+            spaceAfter: 80,
+          })
+        );
+        break;
+      }
+      default: {
+        if (Array.isArray(node.content)) {
+          parts.push(renderTiptapBlocks(node.content, ctx, depth));
+        }
+        break;
+      }
+    }
+  }
+
+  return parts.join('');
+}
+
+export function buildDocxBytes(
+  page: Page,
+  overrideTitle?: string,
+  overrideDocJson?: TiptapDocJson
+): Uint8Array {
   const ctx: BuildContext = { links: [] };
   const title = (overrideTitle ?? page.title ?? '').trim() || 'Không tiêu đề';
 
@@ -590,8 +907,13 @@ export function buildDocxBytes(page: Page, overrideTitle?: string): Uint8Array {
     )
   );
 
-  // Content blocks
-  const contentXml = renderBlocks(page.content || [], ctx, 0);
+  // Content blocks (ưu tiên Tiptap JSON, tương thích ngược BlockNote cũ)
+  const tiptapDoc =
+    overrideDocJson ??
+    (page.docJson && page.docJson.type === 'doc' ? page.docJson : null);
+  const contentXml = tiptapDoc
+    ? renderTiptapBlocks(tiptapDoc.content, ctx, 0)
+    : renderBlocks(page.content || [], ctx, 0);
   if (contentXml) {
     bodyParts.push(contentXml);
   } else {
@@ -632,8 +954,12 @@ function sanitizeFilename(name: string): string {
   return cleaned || 'tai-lieu';
 }
 
-export function exportPageToDocx(page: Page, overrideTitle?: string): void {
-  const bytes = buildDocxBytes(page, overrideTitle);
+export function exportPageToDocx(
+  page: Page,
+  overrideTitle?: string,
+  overrideDocJson?: TiptapDocJson
+): void {
+  const bytes = buildDocxBytes(page, overrideTitle, overrideDocJson);
   const blob = new Blob([bytes.buffer as ArrayBuffer], {
     type: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
   });

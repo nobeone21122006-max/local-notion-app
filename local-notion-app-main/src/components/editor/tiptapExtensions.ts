@@ -14,11 +14,16 @@ import { Color, TextStyle } from '@tiptap/extension-text-style';
 import Highlight from '@tiptap/extension-highlight';
 import Subscript from '@tiptap/extension-subscript';
 import Superscript from '@tiptap/extension-superscript';
+import Image from '@tiptap/extension-image';
 import { common, createLowlight } from 'lowlight';
 import type { Node as PmNode } from '@tiptap/pm/model';
+import type { LinkTarget } from '../../utils/backlinks';
 import { CalloutExtension } from './CalloutExtension';
 import { CodeBlockNodeView } from './CodeBlockNodeView';
+import { FlashcardExtension } from './FlashcardExtension';
+import { MermaidExtension } from './MermaidExtension';
 import { SlashCommandExtension } from './SlashCommandExtension';
+import { WikiLinkSuggestionExtension } from './WikiLinkSuggestionExtension';
 
 const lowlight = createLowlight(common);
 
@@ -35,12 +40,16 @@ export interface CreateEditorExtensionsOptions {
   onClickInlineMath: (node: PmNode, pos: number) => void;
   onClickBlockMath: (node: PmNode, pos: number) => void;
   onOpenMathModal: (mode: 'block' | 'inline') => void;
+  onOpenImageModal: () => void;
+  getLinkTargets: () => LinkTarget[];
 }
 
 export function createEditorExtensions({
   onClickInlineMath,
   onClickBlockMath,
   onOpenMathModal,
+  onOpenImageModal,
+  getLinkTargets,
 }: CreateEditorExtensionsOptions) {
   return [
     StarterKit.configure({
@@ -122,9 +131,23 @@ export function createEditorExtensions({
     }),
     Subscript,
     Superscript,
+    Image.configure({
+      inline: false,
+      allowBase64: false,
+      HTMLAttributes: {
+        class: 'ed-image',
+        loading: 'lazy',
+      },
+    }),
     CalloutExtension,
+    FlashcardExtension,
+    MermaidExtension,
     SlashCommandExtension.configure({
       onOpenMathModal,
+      onOpenImageModal,
+    }),
+    WikiLinkSuggestionExtension.configure({
+      getTargets: getLinkTargets,
     }),
   ];
 }

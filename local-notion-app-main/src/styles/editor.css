@@ -1455,3 +1455,464 @@
     padding: 8px 10px;
   }
 }
+
+
+/* ==========================================================================
+   PHASE 2: FLASHCARD, MERMAID, SAFE IMAGES, E2EE LOCK & EXPORT MENU
+   ========================================================================== */
+
+.page-locked-mini-icon {
+  color: var(--accent-coral);
+  flex-shrink: 0;
+}
+
+.ed-tool-chip:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.ed-tool-chip.is-locked {
+  background: rgba(228, 101, 72, 0.14);
+  border-color: rgba(228, 101, 72, 0.42);
+  color: var(--accent-coral);
+}
+
+/* Export Dropdown */
+.ed-export-wrap {
+  position: relative;
+}
+
+.ed-export-menu {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  min-width: 190px;
+  padding: 5px;
+  border-radius: 12px;
+  border: 1px solid var(--ed-popover-border);
+  background: var(--ed-popover-bg);
+  box-shadow: var(--ed-popover-shadow);
+  z-index: 9550;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.ed-export-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 7px 10px;
+  border-radius: 8px;
+  border: none;
+  background: transparent;
+  color: var(--text);
+  font-size: 12.5px;
+  font-weight: 600;
+  font-family: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.ed-export-item:hover {
+  background: var(--hover);
+}
+
+/* Shared mini action buttons for custom block cards */
+.ed-card-mini-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 8px;
+  border-radius: 7px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text-muted);
+  font-size: 11.5px;
+  font-weight: 600;
+  font-family: inherit;
+  cursor: pointer;
+  transition: all 0.12s ease;
+}
+
+.ed-card-mini-btn:hover {
+  background: var(--hover);
+  color: var(--text);
+}
+
+.ed-card-mini-btn.primary {
+  background: #2563eb;
+  border-color: #2563eb;
+  color: #ffffff;
+}
+
+.ed-card-mini-btn.danger:hover {
+  color: #ef4444;
+  border-color: rgba(239, 68, 68, 0.45);
+}
+
+/* ---------------- Flashcard Block ---------------- */
+.ed-flashcard {
+  margin: 0.95em 0;
+  border-radius: 14px;
+  border: 1px solid var(--ed-card-border);
+  background: var(--ed-card-bg);
+  overflow: hidden;
+  transition: border-color 0.16s ease, box-shadow 0.16s ease;
+}
+
+.ed-flashcard.is-flipped {
+  border-color: var(--ed-callout-teal-border);
+}
+
+.ed-flashcard.is-selected {
+  border-color: var(--ed-accent-blue-border);
+}
+
+.ed-flashcard-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--border);
+  background: var(--surface);
+}
+
+.ed-flashcard-badge-group {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.ed-flashcard-pill {
+  font-size: 11.5px;
+  font-weight: 700;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--ed-accent-blue-soft);
+  color: var(--ed-accent-blue);
+}
+
+.ed-flashcard.is-flipped .ed-flashcard-pill {
+  background: var(--ed-callout-teal-bg);
+  color: #10b981;
+}
+
+.ed-flashcard-side {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-muted);
+}
+
+.ed-flashcard-actions {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.ed-flashcard-body {
+  padding: 18px 18px 14px;
+  cursor: pointer;
+  min-height: 92px;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.ed-flashcard-body:hover {
+  background: rgba(128, 128, 128, 0.03);
+}
+
+.ed-flashcard-text {
+  font-size: 15px;
+  line-height: 1.65;
+  color: var(--text);
+}
+
+.ed-flashcard-front {
+  font-weight: 600;
+}
+
+.ed-flashcard-placeholder {
+  font-size: 13px;
+  color: var(--text-muted);
+  font-style: italic;
+}
+
+.ed-flashcard-tap-hint {
+  font-size: 11px;
+  color: var(--text-muted);
+  text-align: right;
+  opacity: 0.78;
+}
+
+.ed-flashcard-form {
+  padding: 12px 14px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.ed-flashcard-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.ed-flashcard-field label {
+  font-size: 11.5px;
+  font-weight: 700;
+  color: var(--text-muted);
+}
+
+.ed-flashcard-field input,
+.ed-flashcard-field textarea {
+  width: 100%;
+  padding: 8px 10px;
+  border-radius: 9px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text);
+  font-family: inherit;
+  font-size: 13px;
+  line-height: 1.5;
+  outline: none;
+}
+
+.ed-flashcard-field input:focus,
+.ed-flashcard-field textarea:focus {
+  border-color: var(--ed-accent-blue);
+}
+
+/* ---------------- Mermaid Diagram Block ---------------- */
+.ed-mermaid-card {
+  margin: 1em 0;
+  border-radius: 14px;
+  border: 1px solid var(--ed-card-border);
+  background: var(--ed-card-bg);
+  overflow: hidden;
+}
+
+.ed-mermaid-card.is-selected {
+  border-color: var(--ed-accent-blue-border);
+}
+
+.ed-mermaid-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--border);
+  background: var(--surface);
+}
+
+.ed-mermaid-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12.5px;
+  font-weight: 700;
+  color: var(--text);
+}
+
+.ed-mermaid-actions {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.ed-mermaid-editor {
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.ed-mermaid-templates {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.ed-mermaid-textarea {
+  width: 100%;
+  padding: 9px 11px;
+  border-radius: 9px;
+  border: 1px solid var(--border-strong);
+  background: var(--bg);
+  color: var(--text);
+  font-family: var(--ed-mono);
+  font-size: 12.5px;
+  line-height: 1.55;
+  resize: vertical;
+  outline: none;
+}
+
+.ed-mermaid-preview {
+  padding: 16px 14px;
+  overflow-x: auto;
+  text-align: center;
+}
+
+.ed-mermaid-svg svg {
+  max-width: 100%;
+  height: auto;
+}
+
+.ed-mermaid-status {
+  font-size: 12.5px;
+  color: var(--text-muted);
+  padding: 12px 0;
+}
+
+.ed-mermaid-error {
+  font-size: 12px;
+  color: #ef4444;
+  text-align: left;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: rgba(239, 68, 68, 0.1);
+  margin-bottom: 8px;
+}
+
+/* ---------------- Safe Images ---------------- */
+.ed-prosemirror img.ed-image {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  margin: 0.9em auto;
+  border-radius: 12px;
+  border: 1px solid var(--ed-card-border);
+  box-shadow: var(--shadow-card);
+}
+
+.ed-prosemirror img.ed-image.ProseMirror-selectednode {
+  outline: 2px solid var(--ed-accent-blue);
+  outline-offset: 2px;
+}
+
+.ed-image-tabs {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+}
+
+.ed-image-tab {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 7px 10px;
+  border-radius: 9px;
+  border: 1px solid var(--border);
+  background: var(--bg);
+  color: var(--text-muted);
+  font-size: 12px;
+  font-weight: 700;
+  font-family: inherit;
+  cursor: pointer;
+}
+
+.ed-image-tab.is-active {
+  background: var(--ed-accent-blue-soft);
+  border-color: var(--ed-accent-blue-border);
+  color: var(--ed-accent-blue);
+}
+
+.ed-image-drive-box {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 12px;
+  border-radius: 10px;
+  border: 1px dashed var(--border-strong);
+  background: var(--bg);
+}
+
+.ed-image-hint {
+  font-size: 12px;
+  color: var(--text-muted);
+  line-height: 1.5;
+}
+
+.ed-image-pending-file {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  font-size: 12.5px;
+  color: var(--text);
+}
+
+.ed-image-url-form {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+/* ---------------- E2EE Locked Page Screen ---------------- */
+.ed-locked-screen {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 32px 16px;
+}
+
+.ed-locked-card {
+  max-width: 400px;
+  text-align: center;
+  padding: 26px 24px;
+  border-radius: 18px;
+  border: 1px solid var(--ed-card-border);
+  background: var(--ed-card-bg);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+}
+
+.ed-locked-icon {
+  width: 48px;
+  height: 48px;
+  border-radius: 14px;
+  background: rgba(228, 101, 72, 0.14);
+  color: var(--accent-coral);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.ed-locked-card h3 {
+  font-size: 16px;
+  font-weight: 800;
+  color: var(--text);
+}
+
+.ed-locked-card p {
+  font-size: 12.5px;
+  color: var(--text-muted);
+  line-height: 1.55;
+  margin-bottom: 4px;
+}
+
+.ed-decrypting-hint {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 48px 16px;
+  font-size: 13px;
+  color: var(--text-muted);
+}
+
+.ed-pin-modal {
+  max-width: 420px;
+}

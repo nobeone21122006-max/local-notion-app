@@ -103,10 +103,10 @@ export function Guide() {
       <section className="guide-section">
         <h2><Link2 size={18} /> 3. Trình soạn thảo Tài liệu (Tiptap 3) &amp; Liên kết chéo [[...]]</h2>
         <ul>
-          <li><strong>Soạn thảo khối hiện đại:</strong> Gõ <kbd>/</kbd> để chèn nhanh <em>Khối Toán học (KaTeX)</em>, <em>Danh sách Toggle đóng/mở</em>, <em>Callout ghi chú/mẹo</em>, <em>Code highlight</em>, <em>Bảng dữ liệu</em>, <em>Checklist</em>; bôi đen văn bản để mở thanh định dạng nổi (in đậm, nghiêng, chỉ số trên/dưới, inline KaTeX, màu sắc, liên kết).</li>
-          <li><strong>Mục lục &amp; Thống kê tự động:</strong> Các tiêu đề H1/H2/H3 tự động lập <em>Mục lục</em> bên phải để nhảy nhanh; đầu trang hiển thị đường dẫn phân cấp, số từ và thời gian đọc ước tính.</li>
+          <li><strong>Soạn thảo khối hiện đại:</strong> Gõ <kbd>/</kbd> để chèn nhanh <em>Khối Toán học (KaTeX)</em>, <em>Danh sách Toggle đóng/mở</em>, <em>Callout ghi chú/mẹo</em>, <em>Code highlight</em>, <em>Thẻ Flashcard ôn tập</em>, <em>Bảng dữ liệu</em>, <em>Sơ đồ Mermaid</em>, <em>Hình ảnh (Google Drive / URL HTTPS)</em> và <em>Checklist</em>; bôi đen văn bản để mở thanh định dạng nổi.</li>
+          <li><strong>Mục lục, Xuất tài liệu &amp; Khóa E2EE:</strong> Tiêu đề H1/H2/H3 tự động tạo <em>Mục lục</em> bên phải; hỗ trợ xuất <strong>Markdown (.md)</strong> / <strong>Word (.docx)</strong> và bật <strong>Khóa E2EE</strong> riêng cho từng trang bằng mã PIN dùng chung.</li>
           <li><strong>Tương thích Google Docs cũ:</strong> Mọi trang từng gắn Google Docs vẫn giữ nguyên nút <em>Mở Google Docs</em> ở tab mới, không làm mất dữ liệu cũ.</li>
-          <li><strong>Liên kết hai chiều <code>[[Tên]]</code>:</strong> Gõ <code>[[Tên trang/người/mục tiêu/sơ đồ]]</code> trong tài liệu, Nhật ký, Ghi chú nhanh hoặc dòng tóm tắt để nối chéo tri thức và xem tại mục <strong>Backlinks</strong>.</li>
+          <li><strong>Liên kết hai chiều <code>[[Tên]]</code>:</strong> Gõ <kbd>[[</kbd> ngay trong trình soạn thảo để hiện gợi ý tự động tới tài liệu, mục tiêu, CRM hoặc bảng trắng; xem mọi liên kết ngược tại mục <strong>Backlinks</strong>.</li>
         </ul>
       </section>
 
