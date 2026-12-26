@@ -48,6 +48,10 @@ import { FinancePlanTab } from './finance/FinancePlanTab';
 import { FinanceLedgerTab } from './finance/FinanceLedgerTab';
 import { FinanceStatsTab } from './finance/FinanceStatsTab';
 import {
+  buildFinanceContextSummary,
+  FinanceAiPanel,
+} from './finance/FinanceAiPanel';
+import {
   FinanceTxModal,
   type FinanceTxFormPayload,
 } from './finance/FinanceTxModal';
@@ -56,7 +60,15 @@ type FinanceSubTab = 'today' | 'plan' | 'ledger' | 'stats';
 
 const HIDE_AMOUNTS_KEY = 'local_notion_finance_hide_amounts';
 
-export function FinanceView() {
+interface FinanceViewProps {
+  onOpenAiSettings?: () => void;
+  onAiContextChange?: (contextText: string) => void;
+}
+
+export function FinanceView({
+  onOpenAiSettings,
+  onAiContextChange,
+}: FinanceViewProps) {
   const isMobile = useIsMobile();
   const [subTab, setSubTab] = useState<FinanceSubTab>('today');
   const [monthKey, setMonthKey] = useState<string>(() => getCurrentMonthKey());
@@ -153,6 +165,33 @@ export function FinanceView() {
         .sort((a, b) => a.dayOfMonth - b.dayOfMonth),
     [recurrings, monthKey, monthTxs]
   );
+
+  // Đồng bộ ngữ cảnh tài chính sang AiChatDrawer toàn cục khi người dùng đang mở mục Tài chính
+  useEffect(() => {
+    if (!onAiContextChange) return;
+    const summary = buildFinanceContextSummary({
+      monthKey,
+      metrics,
+      monthTxs,
+      categories,
+      walletsWithBalance,
+      upcomingRecurrings,
+      debts,
+    });
+    onAiContextChange(summary);
+    return () => {
+      onAiContextChange('');
+    };
+  }, [
+    onAiContextChange,
+    monthKey,
+    metrics,
+    monthTxs,
+    categories,
+    walletsWithBalance,
+    upcomingRecurrings,
+    debts,
+  ]);
 
   const toggleHideAmounts = useCallback(() => {
     setHideAmounts((prev) => {
@@ -634,35 +673,50 @@ export function FinanceView() {
           </h1>
         </div>
 
-        <div className="fin-month-nav">
-          <button
-            type="button"
-            className="icon-btn"
-            onClick={() => setMonthKey((m) => shiftMonthKey(m, -1))}
-            title="Tháng trước"
-            aria-label="Tháng trước"
-          >
-            <ChevronLeft size={16} />
-          </button>
-          <button
-            type="button"
-            className="fin-month-pill"
-            onClick={() => setMonthKey(getCurrentMonthKey())}
-            title="Quay về tháng hiện tại"
-          >
-            {formatMonthLabel(monthKey)}
-          </button>
-          <button
-            type="button"
-            className="icon-btn"
-            onClick={() => setMonthKey((m) => shiftMonthKey(m, 1))}
-            title="Tháng sau"
-            aria-label="Tháng sau"
-          >
-            <ChevronRight size={16} />
-          </button>
+        <div className="fin-header-right">
+          <div className="fin-month-nav">
+            <button
+              type="button"
+              className="icon-btn"
+              onClick={() => setMonthKey((m) => shiftMonthKey(m, -1))}
+              title="Tháng trước"
+              aria-label="Tháng trước"
+            >
+              <ChevronLeft size={16} />
+            </button>
+            <button
+              type="button"
+              className="fin-month-pill"
+              onClick={() => setMonthKey(getCurrentMonthKey())}
+              title="Quay về tháng hiện tại"
+            >
+              {formatMonthLabel(monthKey)}
+            </button>
+            <button
+              type="button"
+              className="icon-btn"
+              onClick={() => setMonthKey((m) => shiftMonthKey(m, 1))}
+              title="Tháng sau"
+              aria-label="Tháng sau"
+            >
+              <ChevronRight size={16} />
+            </button>
+          </div>
         </div>
       </div>
+
+      {/* Trợ lý AI tích hợp trực tiếp trong mục Tài chính / Ví */}
+      <FinanceAiPanel
+        monthKey={monthKey}
+        metrics={metrics}
+        monthTxs={monthTxs}
+        categories={categories}
+        walletsWithBalance={walletsWithBalance}
+        upcomingRecurrings={upcomingRecurrings}
+        debts={debts}
+        hideAmounts={hideAmounts}
+        onOpenSettings={onOpenAiSettings}
+      />
 
       {/* 4 Sub-tabs */}
       <div className="fin-subtabs" role="tablist" aria-label="Phân mục Tài chính">

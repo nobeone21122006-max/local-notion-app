@@ -40,7 +40,7 @@ import { getRuleCategoryMeta } from './ProfileIdentityTab';
 import type { LinkTarget } from '../utils/backlinks';
 
 interface DashboardProps {
-  onNavigate: (view: 'tasks' | 'journal' | 'planner' | 'calendar' | 'crm' | 'whiteboard' | 'insights' | 'profile' | 'guide') => void;
+  onNavigate: (view: 'tasks' | 'journal' | 'planner' | 'calendar' | 'finance' | 'crm' | 'whiteboard' | 'insights' | 'profile') => void;
   onCreatePage?: () => void;
   onJumpTarget?: (target: LinkTarget) => void;
   onCreatePageFromLink?: (title: string) => void;

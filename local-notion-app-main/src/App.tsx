@@ -39,7 +39,6 @@ import {
   ChevronDown,
   PanelLeftClose,
   PanelLeftOpen,
-  BookOpen,
   CalendarDays,
   BookHeart,
   Target,
@@ -81,7 +80,6 @@ import {
   type SaveEncryptedDocPayload,
   type ToggleLockPayload,
 } from './components/Editor';
-import { Guide } from './components/Guide';
 import { CalendarView } from './components/CalendarView';
 import { DashboardView } from './components/DashboardView';
 import { JournalView } from './components/JournalView';
@@ -95,7 +93,7 @@ import {
 } from './utils/firebase.ts';
 import { startFirestoreSync, type SyncStatus } from './utils/firebaseSync';
 
-type ActiveView = 'dashboard' | 'tasks' | 'journal' | 'planner' | 'calendar' | 'finance' | 'crm' | 'whiteboard' | 'insights' | 'profile' | 'page' | 'guide';
+type ActiveView = 'dashboard' | 'tasks' | 'journal' | 'planner' | 'calendar' | 'finance' | 'crm' | 'whiteboard' | 'insights' | 'profile' | 'page';
 
 export default function App() {
   const pages = useLiveQuery(() => db.pages.toArray());
@@ -118,6 +116,7 @@ export default function App() {
   const [quickCaptureOpen, setQuickCaptureOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [aiChatOpen, setAiChatOpen] = useState(false);
+  const [financeAiContext, setFinanceAiContext] = useState('');
   const [mobileMoreOpen, setMobileMoreOpen] = useState(false);
   const [mobileSearchOpen, setMobileSearchOpen] = useState(false);
   const [mobilePageMetaOpen, setMobilePageMetaOpen] = useState(false);
@@ -785,15 +784,6 @@ export default function App() {
               </span>
               <span>Hồ sơ</span>
             </button>
-            <button
-              className={`guide-nav-btn ${activeView === 'guide' ? 'active' : ''}`}
-              onClick={() => setActiveView('guide')}
-            >
-              <span className="nav-icon-badge icon-guide">
-                <BookOpen size={14} />
-              </span>
-              <span>Hướng dẫn sử dụng</span>
-            </button>
           </div>
 
           <button className="new-page-btn" onClick={() => createPage(null)}>
@@ -942,7 +932,10 @@ export default function App() {
         ) : activeView === 'calendar' ? (
           <CalendarView />
         ) : activeView === 'finance' ? (
-          <FinanceView />
+          <FinanceView
+            onOpenAiSettings={() => setSettingsOpen(true)}
+            onAiContextChange={setFinanceAiContext}
+          />
         ) : activeView === 'crm' ? (
           <CrmView />
         ) : activeView === 'whiteboard' ? (
@@ -951,8 +944,6 @@ export default function App() {
           <InsightsView />
         ) : activeView === 'profile' ? (
           <ProfileView />
-        ) : activeView === 'guide' ? (
-          <Guide />
         ) : activePage ? (
           <div className={`workspace-grid ${!sidebarOpen ? 'sidebar-hidden' : ''}`}>
             <div className="editor-container">
@@ -1254,6 +1245,8 @@ export default function App() {
         contextLabel={
           activeView === 'page' && activePage
             ? `Tài liệu: ${titleDraft || activePage.title}`
+            : activeView === 'finance'
+            ? 'Mục Tài chính & Ví cá nhân'
             : undefined
         }
         contextText={
@@ -1270,6 +1263,8 @@ export default function App() {
               ]
                 .filter(Boolean)
                 .join('\n')
+            : activeView === 'finance' && financeAiContext
+            ? financeAiContext
             : undefined
         }
         isMobile={isMobile}

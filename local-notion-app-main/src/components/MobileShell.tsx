@@ -16,7 +16,6 @@ import {
   Palette,
   BarChart3,
   UserCheck,
-  BookOpen,
   Timer,
   Pin,
   FileText,
@@ -46,8 +45,7 @@ export type MobileActiveView =
   | 'whiteboard'
   | 'insights'
   | 'profile'
-  | 'page'
-  | 'guide';
+  | 'page';
 
 const VIEW_TITLES: Record<MobileActiveView, string> = {
   dashboard: 'Trang chủ',
@@ -61,7 +59,6 @@ const VIEW_TITLES: Record<MobileActiveView, string> = {
   insights: 'Thống kê Insights',
   profile: 'Hồ sơ & Két sắt',
   page: 'Tài liệu',
-  guide: 'Hướng dẫn nhanh',
 };
 
 interface MobileTopBarProps {
@@ -327,12 +324,6 @@ export function MobileMoreSheet({
         onClose();
         onOpenFocus();
       },
-    },
-    {
-      view: 'guide',
-      label: 'Hướng dẫn',
-      icon: <BookOpen size={20} />,
-      badgeClass: 'icon-guide',
     },
   ];
 
